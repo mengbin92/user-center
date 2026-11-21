@@ -63,11 +63,13 @@ go run ./cmd/tenant-migrate -config configs/config.yaml -all -purge
 ```
 
 `tenant-schema -all` 登记活跃组织。归档组织如需一并搬迁，先用 `tenant-schema -org <id>` 登记。随后 `tenant-migrate -all` 搬迁登记为 ready 的组织。
-现有租户库的前缀应保持稳定。新配置与注册表冲突时，建库和搬迁会停止，已注册的库名会保留。
+现有租户库的前缀应保持稳定。启用隔离的服务和迁移命令启动时会校验每条 ready 登记的库名。配置与登记冲突时，启动会失败，已注册的库名会保留。
 
 `tenant-migrate` 以组织为事务单位，复制到空的租户表并精确核对行数和内容。已有租户数据必须与平台副本完全一致，出现差异时本组织整笔操作回滚。指定 `-purge` 后，只有本组织全部表核对通过才会在同一事务中清理平台副本。已成功清理的组织可以安全重跑，现有租户数据会保留。
 
-新建组织在 `OrganizationUsecase.Create` 内自动完成三阶段：写平台注册行（`provisioning`）→ 建 schema → 租户事务内写成员/内置角色/审计/事件并激活。中途失败保留 `provisioning` 状态（`orgAccess` 不可见），用同一 code 重试会续做而非撞唯一键。
+新建组织时，服务先在平台库预留组织记录（`provisioning`），再建 schema，最后写入成员、内置角色、审计和事件并激活组织。中途失败会保留预留记录并计入创建人配额。原创建人用同一 code 重试即可继续，其他账号使用该 code 会收到冲突响应。
+
+启用隔离后再次运行 `cmd/migrate`，组织 IAM 回填会遍历已登记为 ready 的租户，在各自的 schema 中补齐内置授权。
 
 ## 5. 跨租户查询
 
@@ -76,7 +78,8 @@ go run ./cmd/tenant-migrate -config configs/config.yaml -all -purge
 | 查询 | 处理 |
 |---|---|
 | 我的组织（`ListOrganizationsForUser`） | 遍历 `tenant_schemas` 的 ready 组织，逐租户查成员后回平台库取组织行；SQLite 下拆两步（成员 + 组织） |
-| 平台审计列表 | 平台行 + 每个租户 schema 的审计行合并后排序分页（`auditRepo.listAcrossTenants`） |
+| 组织管理列表 | 已登记为 ready 的组织从本租户统计活跃成员，其余组织从平台库统计。读取失败时接口返回错误。 |
+| 平台审计列表与详情 | 已登记租户的审计以租户库为准，保留在平台库的迁移副本不重复计数。未迁移归档组织的历史仍可查。列表按时间、事件 ID 降序分页，详情可按事件 ID 跨库查询。 |
 | 成员列表 / 角色分配 | MySQL 用跨库 JOIN；SQLite 拆成租户查询 + 平台 `users` 回填 |
 | 组织 owner 配额 | 平台 `organizations.created_by` 仍可用，无需聚合 |
 

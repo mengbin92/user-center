@@ -139,6 +139,12 @@ func NewData(dataConf *conf.Data, sec *conf.Security, log *zap.Logger) (*Data, f
 		attached: make(map[string]bool),
 		tenants:  make(map[int64]*gorm.DB),
 	}
+	if d.IsolationEnabled() {
+		if err := d.validateRegisteredSchemas(); err != nil {
+			_ = sqlDB.Close()
+			return nil, nil, fmt.Errorf("validate tenant schema registry: %w", err)
+		}
+	}
 	d.registerTenantRouting()
 	if d.IsolationEnabled() && (driver == "sqlite" || driver == "sqlite3") {
 		if err := d.setSQLiteTenantDir(); err != nil {

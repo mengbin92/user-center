@@ -397,6 +397,7 @@ type OrganizationRepo interface {
 	GetOrganizationByCode(context.Context, Tx, string) (*Organization, error)
 	ListOrganizationsForUser(context.Context, Tx, int64) ([]*Organization, error)
 	ListAllOrganizations(context.Context, Tx, string) ([]*Organization, error)
+	ListOrganizationIDsForIAMBackfill(context.Context) ([]int64, error)
 	UpdateOrganization(context.Context, Tx, *Organization, uint64) (*Organization, error)
 	ArchiveOrganization(context.Context, Tx, int64, uint64) error
 	CountOrganizations(context.Context, Tx) (int64, error)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mengbin92/user-center/domain/authorization"
+	"github.com/mengbin92/user-center/platform/tenant"
 )
 
 // Organization IAM: every organization owns an isolated policy space. Roles,
@@ -220,15 +221,16 @@ func (s *Services) ensureOrganizationIAM(ctx context.Context, orgID int64) error
 // BackfillOrganizationIAM prepares every existing organization after an
 // upgrade. It is idempotent and safe to run on every migrate invocation.
 func (s *Services) BackfillOrganizationIAM(ctx context.Context) error {
-	orgs, err := s.Organizations.ListAllOrganizations(ctx, nil, "")
+	ids, err := s.Organizations.ListOrganizationIDsForIAMBackfill(ctx)
 	if err != nil {
 		return err
 	}
-	for _, org := range orgs {
-		if err := s.ensureOrganizationIAM(ctx, org.ID); err != nil {
+	for _, id := range ids {
+		orgCtx := tenant.With(ctx, id)
+		if err := s.ensureOrganizationIAM(orgCtx, id); err != nil {
 			return err
 		}
-		if err := s.reconcileOrgBuiltinGrants(ctx, org.ID); err != nil {
+		if err := s.reconcileOrgBuiltinGrants(orgCtx, id); err != nil {
 			return err
 		}
 	}

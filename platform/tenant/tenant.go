@@ -35,7 +35,7 @@ func FromPath(path string) int64 {
 	if !ok {
 		return 0
 	}
-	raw, _, _ := strings.Cut(rest, "/")
+	raw, _, _ := strings.Cut(strings.TrimSuffix(rest, ":archive"), "/")
 	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
 	if err != nil || id <= 0 {
 		return 0

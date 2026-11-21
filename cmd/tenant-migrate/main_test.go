@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,10 +25,12 @@ func TestMySQLCutoverVerifiesRollsBackAndPurgesOnlyPlatform(t *testing.T) {
 	runID := strings.ReplaceAll((data.IDs{}).NewID(), "-", "")
 	log := zap.NewNop()
 	secret := "isolated-mysql-test-secret-at-least-32-bytes"
-	d, cleanup, err := data.NewData(&conf.Data{
+	cfg := &conf.Data{
 		Database: &conf.Database{Driver: "mysql", Source: dsn},
 		Tenancy:  &conf.Tenancy{SchemaIsolation: true, SchemaPrefix: "uc_test_" + runID + "_"},
-	}, &conf.Security{SessionSecret: secret, CsrfSecret: secret, MfaEncryptionKey: secret}, log)
+	}
+	security := &conf.Security{SessionSecret: secret, CsrfSecret: secret, MfaEncryptionKey: secret}
+	d, cleanup, err := data.NewData(cfg, security, log)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 	ctx := t.Context()
@@ -65,12 +68,19 @@ func TestMySQLCutoverVerifiesRollsBackAndPurgesOnlyPlatform(t *testing.T) {
 	require.NoError(t, db.Exec("INSERT INTO iam_role_inheritance (role_id, inherits_role_id) VALUES (?, ?)", child.ID, parent.ID).Error)
 	eventID := "tenant-audit-" + runID
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	require.NoError(t, db.Exec("INSERT INTO iam_audit_events (event_id, organization_id, action, result, reason, occurred_at) VALUES (?, ?, 'test', 'success', 'expected', ?)", eventID, org.ID, now).Error)
+	require.NoError(t, db.Exec("INSERT INTO iam_audit_events (event_id, organization_id, action, result, reason, occurred_at) VALUES (?, ?, ?, 'success', 'expected', ?)", eventID, org.ID, runID, now).Error)
 
 	_, err = d.EnsureTenantSchema(ctx, org.ID)
 	require.NoError(t, err)
+	_, closeWrong, err := data.NewData(&conf.Data{
+		Database: cfg.Database, Tenancy: &conf.Tenancy{SchemaIsolation: true, SchemaPrefix: "wrong_"},
+	}, security, log)
+	if closeWrong != nil {
+		t.Cleanup(closeWrong)
+	}
+	require.ErrorContains(t, err, "configured tenant schema does not match")
 	require.NoError(t, db.Exec("ALTER TABLE "+table("iam_roles")+" DROP COLUMN context_id").Error)
-	require.NoError(t, db.Exec("INSERT INTO "+table("iam_audit_events")+" (event_id, organization_id, action, result, reason, occurred_at) VALUES (?, ?, 'test', 'success', 'mismatch', ?)", eventID, org.ID, now).Error)
+	require.NoError(t, db.Exec("INSERT INTO "+table("iam_audit_events")+" (event_id, organization_id, action, result, reason, occurred_at) VALUES (?, ?, ?, 'success', 'mismatch', ?)", eventID, org.ID, runID, now).Error)
 	checkCount := func(query string, want int64, args ...any) {
 		t.Helper()
 		var got int64
@@ -90,6 +100,12 @@ func TestMySQLCutoverVerifiesRollsBackAndPurgesOnlyPlatform(t *testing.T) {
 	checkCount("SELECT COUNT(*) FROM "+table("organization_members"), 0)
 	require.NoError(t, cutover(ctx, d, platform, org.ID, false, false, log))
 	checkCount("SELECT COUNT(*) FROM organization_members WHERE organization_id = ?", 1, org.ID)
+	audit := data.NewAuditRepo(d)
+	events, total, err := audit.List(ctx, nil, biz.AuditFilter{Action: runID, Limit: 1})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, total)
+	require.Len(t, events, 1)
+	require.Equal(t, eventID, events[0].EventID)
 	require.NoError(t, cutover(ctx, d, platform, org.ID, false, true, log))
 	require.NoError(t, cutover(ctx, d, platform, org.ID, false, true, log))
 	checkCount("SELECT COUNT(*) FROM organization_members WHERE organization_id = ?", 0, org.ID)
@@ -98,6 +114,14 @@ func TestMySQLCutoverVerifiesRollsBackAndPurgesOnlyPlatform(t *testing.T) {
 	checkCount("SELECT COUNT(*) FROM iam_audit_events WHERE event_id = ?", 0, eventID)
 	checkCount("SELECT COUNT(*) FROM "+table("organization_members"), 1)
 	checkCount("SELECT COUNT(*) FROM "+table("iam_audit_events")+" WHERE event_id = ? AND reason = 'expected'", 1, eventID)
+	event, err := audit.Get(ctx, nil, eventID)
+	require.NoError(t, err)
+	require.Equal(t, "expected", event.Reason)
+	list, err := orgs.ListAllOrganizations(ctx, nil, "")
+	require.NoError(t, err)
+	i := slices.IndexFunc(list, func(item *biz.Organization) bool { return item.ID == org.ID })
+	require.NotEqual(t, -1, i)
+	require.EqualValues(t, 1, list[i].MemberCount)
 
 	routed, err := orgIAM.GetRole(tenant.With(ctx, org.ID), nil, orgScope, child.ID)
 	require.NoError(t, err)

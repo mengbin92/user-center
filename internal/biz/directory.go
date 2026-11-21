@@ -340,7 +340,7 @@ func (uc *DirectoryUsecase) TriggerSync(ctx context.Context, actor ActorContext,
 	// Runs and object mappings are tenant-owned; bind the context before the
 	// engine starts so they land in this organization's schema.
 	ctx = tenant.With(ctx, source.OrganizationID)
-	if err := uc.audit(ctx, nil, actor, "directory.sync.triggered", itoa(sourceID), "{}", "{}", "{}", reason, "success"); err != nil {
+	if err := uc.auditIn(ctx, nil, actor, source.OrganizationID, "directory.sync.triggered", itoa(sourceID), reason); err != nil {
 		return nil, err
 	}
 	return uc.syncOnce(ctx, source.ID, mode)

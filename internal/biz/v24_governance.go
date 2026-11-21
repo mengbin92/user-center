@@ -213,6 +213,10 @@ func (uc *OrganizationUsecase) organizationQuotaGuard(ctx context.Context, tx Tx
 	if isPlatformAdmin(actor) {
 		return nil, nil
 	}
+	// Lock before the first snapshot read, even when this user has no organizations yet.
+	if err := uc.Users.LockUser(ctx, tx, actor.User.ID); err != nil {
+		return nil, ErrDependency
+	}
 	settings, err := uc.Settings.GetOrganization(ctx, tx)
 	if err != nil {
 		return nil, ErrDependency

@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"net/mail"
 	"strings"
 )
@@ -21,10 +22,10 @@ func (uc *AuditUsecase) Get(ctx context.Context, actor ActorContext, id string) 
 		return nil, err
 	}
 	e, err := uc.Audit.Get(ctx, nil, id)
-	if err != nil {
-		return nil, ErrResourceNotFound
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return nil, ErrDependency
 	}
-	return e, nil
+	return e, err
 }
 
 func (uc *AuditUsecase) Export(ctx context.Context, actor ActorContext, filter AuditFilter, fields []string, reason string) (*ExportJob, error) {

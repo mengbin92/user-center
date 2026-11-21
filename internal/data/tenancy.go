@@ -115,6 +115,30 @@ func (d *Data) TenantSchemaName(orgID int64) string {
 	return d.schemaPrefix() + strconv.FormatInt(orgID, 10)
 }
 
+func (d *Data) validateRegisteredSchemas() error {
+	rows, err := d.db.Model(&tenantSchemaPO{}).Select("organization_id", "schema_name").Where("status = ?", "ready").Rows()
+	if err != nil {
+		// The migration CLI opens the platform database before creating the registry.
+		var missing *driverMySQL.MySQLError
+		if errors.As(err, &missing) && missing.Number == 1146 || d.isSQLite() && err.Error() == "no such table: tenant_schemas" {
+			return nil
+		}
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if name != d.TenantSchemaName(id) {
+			return fmt.Errorf("configured tenant schema does not match its registration for organization %d", id)
+		}
+	}
+	return rows.Err()
+}
+
 func (d *Data) isSQLite() bool {
 	return d.driver == "sqlite" || d.driver == "sqlite3"
 }
@@ -439,11 +463,15 @@ func (d *Data) TenantSchemas() []string {
 // TenantOrganizationIDs returns every organization with a prepared schema,
 // ordered by id. Cross-tenant queries iterate this list.
 func (d *Data) TenantOrganizationIDs(ctx context.Context) ([]int64, error) {
+	return d.tenantOrganizationIDs(ctx, nil)
+}
+
+func (d *Data) tenantOrganizationIDs(ctx context.Context, tx biz.Tx) ([]int64, error) {
 	if !d.IsolationEnabled() {
 		return nil, nil
 	}
 	var ids []int64
-	err := d.db.WithContext(ctx).Model(&tenantSchemaPO{}).
+	err := d.dbOr(tx).WithContext(ctx).Model(&tenantSchemaPO{}).
 		Where("status = ?", "ready").Order("organization_id ASC").Pluck("organization_id", &ids).Error
 	return ids, err
 }

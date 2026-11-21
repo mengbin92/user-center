@@ -3,8 +3,8 @@ package data
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
-	"sort"
 	"strconv"
 	"time"
 
@@ -31,12 +31,8 @@ func (r *auditRepo) Append(ctx context.Context, tx biz.Tx, e *biz.AuditEvent) er
 	if p.OccurredAt.IsZero() {
 		p.OccurredAt = time.Now().UTC()
 	}
-	// Tenant audit rows live in the organization's own schema. The event
-	// carries the tenant, so the write is routed even when the caller's
-	// context is platform-scoped (for example a worker).
-	if p.OrganizationID > 0 {
-		ctx = tenant.With(ctx, p.OrganizationID)
-	}
+	// The event owns its audit scope, including platform events emitted by tenant workers.
+	ctx = tenant.With(ctx, p.OrganizationID)
 	return r.d.tenantOr(ctx, tx).WithContext(ctx).Create(p).Error
 }
 
@@ -54,44 +50,65 @@ func (r *auditRepo) List(ctx context.Context, tx biz.Tx, f biz.AuditFilter) ([]*
 // Pagination happens after the merge because each schema has its own ordering;
 // doing it per schema would return the wrong slice.
 func (r *auditRepo) listAcrossTenants(ctx context.Context, tx biz.Tx, f biz.AuditFilter) ([]*biz.AuditEvent, int64, error) {
-	ids, err := r.d.TenantOrganizationIDs(ctx)
+	ids, err := r.d.tenantOrganizationIDs(ctx, tx)
 	if err != nil {
 		return nil, 0, err
 	}
-	noPage := f
-	noPage.Offset, noPage.Limit, noPage.OrganizationID = 0, 0, 0
-	platform, total, err := r.listOne(ctx, tx, noPage)
+	// Rows below the requested page in one schema cannot enter the global page.
+	perSchema := f
+	perSchema.Offset = 0
+	if f.Limit > 0 {
+		perSchema.Limit = min(f.Offset, math.MaxInt-f.Limit) + f.Limit
+	}
+	all, total, err := r.listOne(tenant.With(ctx, 0), tx, perSchema)
 	if err != nil {
 		return nil, 0, err
 	}
-	all := platform
 	for _, orgID := range ids {
-		items, n, err := r.listOne(tenant.With(ctx, orgID), tx, noPage)
+		items, n, err := r.listOne(tenant.With(ctx, orgID), tx, perSchema)
 		if err != nil {
 			return nil, 0, err
 		}
 		total += n
-		all = append(all, items...)
-	}
-	sort.Slice(all, func(i, j int) bool {
-		if all[i].OccurredAt.Equal(all[j].OccurredAt) {
-			return all[i].EventID > all[j].EventID
+		if len(items) == 0 {
+			continue
 		}
-		return all[i].OccurredAt.After(all[j].OccurredAt)
-	})
-	start := f.Offset
-	if start > len(all) {
-		start = len(all)
+		all = mergeAuditPage(all, items, perSchema.Limit)
 	}
-	end := len(all)
-	if f.Limit > 0 && start+f.Limit < end {
-		end = start + f.Limit
+	return all[min(f.Offset, len(all)):], total, nil
+}
+
+// Both inputs already follow the SQL order (occurred_at DESC, event_id DESC).
+func mergeAuditPage(a, b []*biz.AuditEvent, limit int) []*biz.AuditEvent {
+	size := len(a) + len(b)
+	if limit > 0 {
+		size = min(size, limit)
 	}
-	return all[start:end], total, nil
+	page := make([]*biz.AuditEvent, 0, size)
+	for len(a) > 0 && len(b) > 0 && len(page) < size {
+		order := a[0].OccurredAt.Compare(b[0].OccurredAt)
+		if order > 0 || order == 0 && a[0].EventID > b[0].EventID {
+			page, a = append(page, a[0]), a[1:]
+		} else {
+			page, b = append(page, b[0]), b[1:]
+		}
+	}
+	page = append(page, a[:min(len(a), size-len(page))]...)
+	return append(page, b[:min(len(b), size-len(page))]...)
+}
+
+func (r *auditRepo) events(ctx context.Context, tx biz.Tx) *gorm.DB {
+	db := r.d.tenantOr(ctx, tx).WithContext(ctx).Model(&auditEventPO{})
+	if r.d.IsolationEnabled() && tenant.From(ctx) == 0 {
+		// Cutover can retain platform copies. Only a registered tenant's own
+		// schema is authoritative; unmigrated archives still live here.
+		db = db.Where("organization_id NOT IN (SELECT organization_id FROM tenant_schemas WHERE status = ?)", "ready")
+	}
+	return db
 }
 
 func (r *auditRepo) listOne(ctx context.Context, tx biz.Tx, f biz.AuditFilter) ([]*biz.AuditEvent, int64, error) {
-	db := r.d.tenantOr(ctx, tx).WithContext(ctx).Model(&auditEventPO{})
+	db := r.events(ctx, tx)
 	if f.Action != "" {
 		db = db.Where("action = ?", f.Action)
 	}
@@ -126,34 +143,50 @@ func (r *auditRepo) listOne(ctx context.Context, tx biz.Tx, f biz.AuditFilter) (
 		return nil, 0, err
 	}
 	out := make([]*biz.AuditEvent, 0, len(rows))
-	for _, p := range rows {
-		out = append(out, &biz.AuditEvent{
-			EventID: p.EventID, ActorUserID: p.ActorUserID, ActorServiceID: p.ActorServiceID,
-			ActorSessionID: p.ActorSessionID, Action: p.Action, Target: p.Target,
-			Before: p.BeforeData, After: p.AfterData, Diff: p.Diff, Result: p.Result,
-			Reason: p.Reason, RequestID: p.RequestID, Versions: p.Versions,
-			OccurredAt: p.OccurredAt.UTC(), OrganizationID: p.OrganizationID,
-		})
+	for i := range rows {
+		out = append(out, auditToBiz(&rows[i]))
 	}
 	return out, total, nil
 }
 
 func (r *auditRepo) Get(ctx context.Context, tx biz.Tx, id string) (*biz.AuditEvent, error) {
+	event, err := r.getOne(ctx, tx, id)
+	if !errors.Is(err, biz.ErrResourceNotFound) || !r.d.IsolationEnabled() || tenant.From(ctx) > 0 {
+		return event, err
+	}
+	ids, err := r.d.tenantOrganizationIDs(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, orgID := range ids {
+		event, err := r.getOne(tenant.With(ctx, orgID), tx, id)
+		if !errors.Is(err, biz.ErrResourceNotFound) {
+			return event, err
+		}
+	}
+	return nil, biz.ErrResourceNotFound
+}
+
+func (r *auditRepo) getOne(ctx context.Context, tx biz.Tx, id string) (*biz.AuditEvent, error) {
 	var p auditEventPO
-	err := r.d.dbOr(tx).WithContext(ctx).Where("event_id = ?", id).First(&p).Error
+	err := r.events(ctx, tx).Where("event_id = ?", id).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrResourceNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	return auditToBiz(&p), nil
+}
+
+func auditToBiz(p *auditEventPO) *biz.AuditEvent {
 	return &biz.AuditEvent{
 		EventID: p.EventID, ActorUserID: p.ActorUserID, ActorServiceID: p.ActorServiceID,
 		ActorSessionID: p.ActorSessionID, Action: p.Action, Target: p.Target,
 		Before: p.BeforeData, After: p.AfterData, Diff: p.Diff, Result: p.Result,
 		Reason: p.Reason, RequestID: p.RequestID, Versions: p.Versions,
 		OccurredAt: p.OccurredAt.UTC(), OrganizationID: p.OrganizationID,
-	}, nil
+	}
 }
 
 type outboxRepo struct{ d *Data }

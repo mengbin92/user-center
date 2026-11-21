@@ -174,6 +174,9 @@ func TestDirectorySyncPersistsIsolatedHistoryAndRetriesPartialDelta(t *testing.T
 	require.Equal(t, "succeeded", first["status"], first)
 	require.Equal(t, "c1", first["cursor_after"])
 	require.EqualValues(t, 2, first["created_count"])
+	events := h.do(http.MethodGet, "/api/v1/orgs/"+orgID+"/audits?action=directory.sync.triggered", nil, "", false)
+	require.Equal(t, http.StatusOK, events.Code, events.Body.String())
+	require.Contains(t, events.Body.String(), "directory.sync.triggered")
 
 	fixtureUserWithEmail(t, h, "outside_directory", "outside-directory@example.com")
 	state.set(map[string]any{
