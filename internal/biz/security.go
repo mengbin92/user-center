@@ -16,28 +16,39 @@ import (
 	"github.com/mengbin92/user-center/pkg/totp"
 )
 
-func (uc *SecurityUsecase) Status(ctx context.Context, actor ActorContext) (mfaEnabled, passwordAvailable bool, remaining int, stepUpUntil time.Time, err error) {
+type SecurityStatus struct {
+	MFAEnabled             bool
+	TOTPEnabled            bool
+	PasswordAvailable      bool
+	RecoveryCodesRemaining int
+	StepUpUntil            time.Time
+}
+
+func (uc *SecurityUsecase) Status(ctx context.Context, actor ActorContext) (*SecurityStatus, error) {
 	state, err := uc.MFA.Get(ctx, nil, actor.User.ID)
 	if err != nil && !errors.Is(err, ErrResourceNotFound) {
-		return false, false, 0, time.Time{}, ErrDependency
+		return nil, ErrDependency
 	}
 	cred, cerr := uc.Credentials.Get(ctx, nil, actor.User.ID)
 	if cerr != nil && !errors.Is(cerr, ErrResourceNotFound) {
-		return false, false, 0, time.Time{}, ErrDependency
+		return nil, ErrDependency
 	}
-	passwordAvailable = cerr == nil && cred.PasswordHash != ""
-	until := uc.stepUpUntil(ctx, actor)
-	enabled := state != nil && state.Enabled()
-	if !enabled {
-		enabled, err = uc.hasPasskey(ctx, actor.User.ID)
+	status := &SecurityStatus{
+		PasswordAvailable: cred != nil && cred.PasswordHash != "",
+		StepUpUntil:       uc.stepUpUntil(ctx, actor),
+	}
+	if state != nil {
+		status.TOTPEnabled = state.Enabled()
+		status.RecoveryCodesRemaining = len(state.RecoveryHashes)
+	}
+	status.MFAEnabled = status.TOTPEnabled
+	if !status.MFAEnabled {
+		status.MFAEnabled, err = uc.hasPasskey(ctx, actor.User.ID)
 		if err != nil {
-			return false, false, 0, time.Time{}, err
+			return nil, err
 		}
 	}
-	if state == nil {
-		return enabled, passwordAvailable, 0, until, nil
-	}
-	return enabled, passwordAvailable, len(state.RecoveryHashes), until, nil
+	return status, nil
 }
 
 func (uc *SecurityUsecase) Setup(ctx context.Context, actor ActorContext, currentPassword string) (string, string, time.Time, error) {
@@ -146,20 +157,35 @@ func (uc *SecurityUsecase) Confirm(ctx context.Context, actor ActorContext, code
 	return codes, nil
 }
 
-func (uc *SecurityUsecase) Disable(ctx context.Context, actor ActorContext, password, code string) error {
+func (uc *SecurityUsecase) changeMFA(ctx context.Context, actor ActorContext, password, code string, change func(context.Context, Tx) error) error {
 	if err := uc.Services.confirmPrimaryAuthentication(ctx, actor, password); err != nil {
 		return err
 	}
-	if err := uc.verifyMFA(ctx, nil, actor.User.ID, code); err != nil {
-		return err
-	}
-	if err := uc.clearStepUp(ctx, actor.Session); err != nil {
-		return err
-	}
+	var factorErr error
 	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		if err := uc.lockUserGeneration(ctx, tx, actor.User.ID, actor.Session.IdentityVersion); err != nil {
 			return err
 		}
+		factorErr = uc.verifyMFA(ctx, tx, actor.User.ID, code)
+		if errors.Is(factorErr, ErrMFAInvalid) || errors.Is(factorErr, ErrMFALocked) {
+			return nil // commit failed-attempt counters
+		}
+		if factorErr != nil {
+			return factorErr
+		}
+		if err := change(ctx, tx); err != nil {
+			return err
+		}
+		return uc.clearStepUp(ctx, actor.Session)
+	})
+	if err != nil {
+		return err
+	}
+	return factorErr
+}
+
+func (uc *SecurityUsecase) Disable(ctx context.Context, actor ActorContext, password, code string) error {
+	err := uc.changeMFA(ctx, actor, password, code, func(ctx context.Context, tx Tx) error {
 		settings, err := uc.Settings.GetAuth(ctx, tx)
 		if err != nil {
 			return ErrDependency
@@ -204,29 +230,17 @@ func (uc *SecurityUsecase) Disable(ctx context.Context, actor ActorContext, pass
 }
 
 func (uc *SecurityUsecase) RotateRecoveryCodes(ctx context.Context, actor ActorContext, password, code string) ([]string, error) {
-	if err := uc.Services.confirmPrimaryAuthentication(ctx, actor, password); err != nil {
-		return nil, err
-	}
-	if err := uc.verifyMFA(ctx, nil, actor.User.ID, code); err != nil {
-		return nil, err
-	}
-	codes, hashes, err := generateRecoveryCodes()
-	if err != nil {
-		return nil, ErrDependency
-	}
-	state, err := uc.MFA.Get(ctx, nil, actor.User.ID)
-	if err != nil || !state.Enabled() {
-		return nil, ErrMFADisabled
-	}
-	state.RecoveryHashes = hashes
-	state.Revision++
-	if err := uc.clearStepUp(ctx, actor.Session); err != nil {
-		return nil, err
-	}
-	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		if err := uc.lockUserGeneration(ctx, tx, actor.User.ID, actor.Session.IdentityVersion); err != nil {
-			return err
+	var codes []string
+	err := uc.changeMFA(ctx, actor, password, code, func(ctx context.Context, tx Tx) error {
+		state, err := uc.MFA.Get(ctx, tx, actor.User.ID)
+		if err != nil {
+			return ErrDependency
 		}
+		codes, state.RecoveryHashes, err = generateRecoveryCodes()
+		if err != nil {
+			return ErrDependency
+		}
+		state.Revision++
 		if err := uc.MFA.Save(ctx, tx, state); err != nil {
 			return err
 		}
@@ -289,6 +303,18 @@ func StepUpKey(session *Session) string {
 
 func (s *Services) clearStepUp(ctx context.Context, session *Session) error {
 	if err := s.StepUp.Delete(ctx, StepUpKey(session)); err != nil {
+		return ErrDependency
+	}
+	return nil
+}
+
+const resetMFAAfter = `{"totp_enabled":false,"passkey_count":0,"recovery_codes_remaining":0}`
+
+func (s *Services) resetSecondFactors(ctx context.Context, tx Tx, userID int64) error {
+	if err := s.MFA.Delete(ctx, tx, userID); err != nil {
+		return ErrDependency
+	}
+	if err := s.WebAuthn.DeleteAllForUser(ctx, tx, userID); err != nil {
 		return ErrDependency
 	}
 	return nil

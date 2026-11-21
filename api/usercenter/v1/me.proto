@@ -217,6 +217,8 @@ message SecurityStatus {
   string step_up_expires_at = 5;
   bool mfa_required = 6;
   bool password_change_required = 7;
+  // True when a TOTP authenticator is enrolled, independently of Passkeys.
+  bool totp_enabled = 8;
 }
 
 message SetupMFARequest {

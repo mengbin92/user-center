@@ -28,7 +28,7 @@ describe('admin security gate', () => {
   })
 
   it('routes administrators who require MFA enrollment to the security center', async () => {
-    vi.mocked(api.me.security).mockResolvedValue({ mfa_required: true, mfa_enabled: false })
+    vi.mocked(api.me.security).mockResolvedValue({ mfa_required: true, mfa_enabled: false, totp_enabled: false })
     mount(<span>敏感管理内容</span>)
     expect(await screen.findByText('安全中心绑定流程')).toBeInTheDocument()
     expect(screen.queryByText('敏感管理内容')).not.toBeInTheDocument()

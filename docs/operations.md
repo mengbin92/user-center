@@ -343,7 +343,7 @@ docker compose run --rm user-center /app/admin-rescue \
   -config /app/configs/config.docker.yaml -action reset -username root -password '...'
 ```
 
-`reset` 会校验目标确实是 root 角色成员，更新密码、提升身份版本、撤销全部会话并写审计。若 root 账号被归档/禁用，`reset` 会恢复为 `enabled`。遗失 MFA 设备且无恢复码时，另行执行 `-action reset-mfa -username root`；该动作移除 MFA、提升身份版本、撤销会话并同事务写入审计和事件，不隐含在密码重置中。离线迁移、导入与救援命令不依赖 Redis。
+`reset` 会校验目标确实是 root 角色成员，更新密码、提升身份版本、撤销全部会话并写审计。若 root 账号被归档/禁用，`reset` 会恢复为 `enabled`。遗失 MFA 设备且无恢复码时，另行执行 `-action reset-mfa -username root`；该动作清除目标账号的 TOTP、恢复码和全部 Passkey，提升身份版本、撤销会话并同事务写入审计和事件，不隐含在密码重置中。离线迁移、导入与救援命令不依赖 Redis。
 
 ## 9. 常见故障
 

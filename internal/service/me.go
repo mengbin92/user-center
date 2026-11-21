@@ -131,13 +131,13 @@ func (s *MeService) GetSecurity(ctx context.Context, _ *usercv1.GetSecurityReque
 	if err != nil {
 		return nil, err
 	}
-	enabled, passwordAvailable, remaining, until, err := s.security.Status(ctx, actor)
+	status, err := s.security.Status(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
 	settings, cfgErr := s.security.AuthConfig(ctx)
 	mfaRequired := false
-	if cfgErr == nil && settings.MFARequiredForAdmins && !enabled {
+	if cfgErr == nil && settings.MFARequiredForAdmins && !status.MFAEnabled {
 		for _, role := range actor.User.Roles {
 			if role.Code == "root" || role.Code == "admin" {
 				mfaRequired = true
@@ -146,9 +146,9 @@ func (s *MeService) GetSecurity(ctx context.Context, _ *usercv1.GetSecurityReque
 		}
 	}
 	return &usercv1.SecurityStatus{
-		MfaEnabled: enabled, PasswordAvailable: passwordAvailable,
-		RecoveryCodesRemaining: int32(remaining), StepUpVerified: !until.IsZero(),
-		StepUpExpiresAt: ts(until), MfaRequired: mfaRequired,
+		MfaEnabled: status.MFAEnabled, TotpEnabled: status.TOTPEnabled, PasswordAvailable: status.PasswordAvailable,
+		RecoveryCodesRemaining: int32(status.RecoveryCodesRemaining), StepUpVerified: !status.StepUpUntil.IsZero(),
+		StepUpExpiresAt: ts(status.StepUpUntil), MfaRequired: mfaRequired,
 		PasswordChangeRequired: actor.PasswordChangeRequired,
 	}, nil
 }

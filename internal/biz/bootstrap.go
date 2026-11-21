@@ -167,7 +167,7 @@ func (s *Services) ResetRootMFA(ctx context.Context, username string) error {
 		if _, err := s.Users.Update(ctx, tx, u, u.Revision); err != nil {
 			return err
 		}
-		if err := s.MFA.Delete(ctx, tx, u.ID); err != nil {
+		if err := s.resetSecondFactors(ctx, tx, u.ID); err != nil {
 			return err
 		}
 		version, err := s.Users.BumpIdentityVersion(ctx, tx, u.ID)
@@ -178,7 +178,7 @@ func (s *Services) ResetRootMFA(ctx context.Context, username string) error {
 			return err
 		}
 		actor := ActorContext{Actor: authorization.Actor{ServiceID: "admin-rescue"}}
-		if err := s.audit(ctx, tx, actor, "account.rescue.mfa_reset", itoa(u.ID), "{}", "{}", "{}", "offline root MFA rescue", "success"); err != nil {
+		if err := s.audit(ctx, tx, actor, "account.rescue.mfa_reset", itoa(u.ID), "{}", resetMFAAfter, "{}", "offline root MFA rescue", "success"); err != nil {
 			return err
 		}
 		payload, _ := jsonx.Marshal(map[string]any{"user_id": itoa(u.ID), "identity_version": uitoa(version), "mfa_enabled": false})

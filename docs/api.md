@@ -49,7 +49,7 @@ GET  /auth/providers/{provider}/start    ?mode=login|bind|verify → 302 到提�
 GET  /auth/providers/{provider}/callback ?state&code → 302 / Set-Cookie
 ```
 
-登录成功后服务端设置 Cookie；响应不返回任何 bearer token。MFA 登录时先返回短期 challenge，不建立完整会话。`LoginReply` 还包含 `password_change_required` 和 `mfa_enrollment_required`：前者要求先改初始密码，后者要求管理员先绑定 TOTP。
+登录成功后，服务端设置 Cookie，响应不返回 bearer token。需要第二因素时，登录接口先返回短期 challenge，完成验证后才建立会话。`LoginReply.password_change_required` 要求先改密码，`mfa_enrollment_required` 要求管理员绑定 TOTP 或 Passkey。
 密码和 Passkey 登录的 `remember` 决定会话 Cookie 是否保留到会话到期。两种 Cookie 都受同一服务端有效期和空闲超时约束。
 
 自助密码重置只向当前已验证的邮箱发送验证码。管理员发起的密码重置和激活可使用管理员为账号指定的邮箱。密码重置挑战绑定签发时的邮箱和身份版本。
@@ -71,12 +71,12 @@ OAuth 使用单次 `state`（Redis）与 HttpOnly state Cookie，`mode=bind` 必
 | GET | `/auth/providers/{provider}/callback` | 服务端 code 交换、绑定或建立会话 |
 | GET | `/me/external-identities` | 绑定列表（subject 脱敏） |
 | DELETE | `/me/external-identities/{id}` | 不能移除最后一种登录方式；要求 Step-up |
-| GET | `/me/security` | MFA/密码可用性/恢复码数量/Step-up 状态 |
+| GET | `/me/security` | `mfa_enabled` 表示已绑定 TOTP 或 Passkey，`totp_enabled` 表示已完成 TOTP 绑定。另返回密码可用性、剩余恢复码数量和 Step-up 状态。 |
 | POST | `/me/mfa:setup` | 当前密码 → 一次性 secret + otpauth URI |
 | POST | `/me/mfa:confirm` | 首个 TOTP → 返回 8 个恢复码（仅本次） |
 | POST | `/me/mfa:disable` | 密码 + TOTP/恢复码 |
 | POST | `/me/mfa/recovery-codes:rotate` | 密码 + TOTP → 新恢复码 |
-| POST | `/me/security:verify` | 密码 + TOTP → Step-up 证明（5 分钟） |
+| POST | `/me/security:verify` | 校验当前密码或近期 OAuth 主认证证明。已启用 TOTP 时还需动态码或恢复码。仅绑定 Passkey 时通过 WebAuthn 断言完成 Step-up。证明有效期为 5 分钟。 |
 | GET | `/me/sessions` | 本人会话，不返回令牌 |
 | DELETE | `/me/sessions/{id}` | 撤销本人会话 |
 | POST | `/me/sessions:revoke-others` | 撤销除当前外全部会话 |

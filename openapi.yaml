@@ -6062,6 +6062,9 @@ components:
                     type: boolean
                 password_change_required:
                     type: boolean
+                totp_enabled:
+                    type: boolean
+                    description: True when a TOTP authenticator is enrolled, independently of Passkeys.
         api.usercenter.v1.SessionInfo:
             type: object
             properties:

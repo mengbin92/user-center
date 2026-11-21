@@ -931,7 +931,7 @@ func (uc *UserUsecase) ResetMFA(ctx context.Context, actor ActorContext, id int6
 		if _, err := uc.managementTarget(ctx, tx, actor, id, true); err != nil {
 			return err
 		}
-		if err := uc.MFA.Delete(ctx, tx, id); err != nil {
+		if err := uc.resetSecondFactors(ctx, tx, id); err != nil {
 			return err
 		}
 		now := uc.Clock.Now().UTC()
@@ -942,7 +942,7 @@ func (uc *UserUsecase) ResetMFA(ctx context.Context, actor ActorContext, id int6
 		if err != nil {
 			return err
 		}
-		if err := uc.audit(ctx, tx, actor, "identity.user.mfa.reset", itoa(id), "{}", "{}", "{}", reason, "success"); err != nil {
+		if err := uc.audit(ctx, tx, actor, "identity.user.mfa.reset", itoa(id), "{}", resetMFAAfter, "{}", reason, "success"); err != nil {
 			return err
 		}
 		payload, _ := jsonx.Marshal(map[string]any{"user_id": id, "mfa_enabled": false, "identity_version": version})

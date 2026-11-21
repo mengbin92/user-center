@@ -337,7 +337,7 @@ export function AdminUserDetailPage() {
     setReasonAction({
       title: '重置用户 MFA',
       description:
-        '会移除该用户的第二因素与恢复码，用户需重新绑定。此操作需要近期安全验证。',
+        '将删除该用户的身份验证器绑定、恢复码和所有 Passkey，并退出所有设备。用户需要重新绑定认证方式。',
       confirmLabel: '确认重置',
       tone: 'danger',
       run: (reason) => resetMfa.mutate(reason),
@@ -609,7 +609,7 @@ export function AdminUserDetailPage() {
                       )}
                     </div>
                     <p className="mt-1 text-[11px] text-slate-500">
-                      重置会移除第二因素与全部恢复码，并要求用户重新绑定。需要近期安全验证。
+                      重置将清除身份验证器、恢复码和所有 Passkey，并撤销该用户的全部会话。
                     </p>
                     {can('identity.user.mfa.reset') ? (
                       <Button

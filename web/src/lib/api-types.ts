@@ -3574,6 +3574,8 @@ export interface components {
             step_up_expires_at?: string;
             mfa_required?: boolean;
             password_change_required?: boolean;
+            /** @description True when a TOTP authenticator is enrolled, independently of Passkeys. */
+            totp_enabled?: boolean;
         };
         "api.usercenter.v1.SessionInfo": {
             id?: string;

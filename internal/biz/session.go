@@ -39,8 +39,15 @@ func (uc *SessionUsecase) ValidateSession(ctx context.Context, raw string) (Acto
 		return ActorContext{}, ErrUnauthenticated
 	}
 	if user.IdentityVersion != session.IdentityVersion {
-		_ = uc.Sessions.Revoke(ctx, nil, session.ID, &now)
-		return ActorContext{}, ErrSessionRevoked
+		// A credential change can refresh this session between the two reads.
+		session, err = uc.Sessions.GetByTokenHash(ctx, nil, hash)
+		if err != nil && !errors.Is(err, ErrResourceNotFound) {
+			return ActorContext{}, ErrDependency
+		}
+		now = uc.Clock.Now()
+		if err != nil || !session.Valid(now) || user.IdentityVersion != session.IdentityVersion {
+			return ActorContext{}, ErrSessionRevoked
+		}
 	}
 	roles, err := uc.Sessions.ListActiveRoleIDs(ctx, nil, session.ID)
 	if err != nil {

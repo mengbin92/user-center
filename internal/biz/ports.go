@@ -367,6 +367,7 @@ type WebAuthnRepo interface {
 	Create(context.Context, Tx, *WebAuthnCredential) (*WebAuthnCredential, error)
 	UpdateSignCount(context.Context, Tx, int64, uint32, *time.Time, uint64) error
 	Delete(context.Context, Tx, int64, int64) error
+	DeleteAllForUser(context.Context, Tx, int64) error
 }
 
 type OIDCConsentRepo interface {

@@ -292,22 +292,52 @@ func TestConcurrentTOTPReplayOnlyCreatesOneSession(t *testing.T) {
 		[]int{first.code, second.code}, "first=%+v second=%+v", first, second)
 }
 
+type sessionReadBeforePasswordChange struct {
+	biz.SessionRepo
+	afterRead func()
+}
+
+func (s sessionReadBeforePasswordChange) GetByTokenHash(ctx context.Context, tx biz.Tx, hash string) (*biz.Session, error) {
+	session, err := s.SessionRepo.GetByTokenHash(ctx, tx, hash)
+	s.afterRead()
+	return session, err
+}
+
+func TestPasswordChangeKeepsSessionOnOverlappingRead(t *testing.T) {
+	h := newHarness(t)
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	repo := h.svc.Sessions
+	h.svc.Sessions = sessionReadBeforePasswordChange{repo, func() {
+		h.svc.Sessions = repo
+		rec := h.changePassword("ChangeMe-12345", "ChangedPass-12345")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	}}
+	rec := h.do(http.MethodGet, "/api/v1/me", nil, "", false)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusOK, h.do(http.MethodGet, "/api/v1/me", nil, "", false).Code)
+}
+
 type unavailableSessionCreate struct{ biz.SessionRepo }
 
 func (unavailableSessionCreate) Create(context.Context, biz.Tx, *biz.Session) error {
 	return errors.New("session persistence unavailable")
 }
 
-func TestMFALoginRollsBackRecoveryCodeIfSessionCreationFails(t *testing.T) {
-	h := newHarness(t)
-	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+func enrollRootRecoveryCode(t *testing.T, h *harness) string {
+	t.Helper()
 	setup := decode[map[string]any](t, h.do(http.MethodPost, "/api/v1/me/mfa:setup",
 		map[string]any{"current_password": "ChangeMe-12345"}, "", true))
 	code, err := totp.Code(setup["secret"].(string), time.Now().Unix()/30, 6)
 	require.NoError(t, err)
 	confirmed := decode[map[string]any](t, h.do(http.MethodPost, "/api/v1/me/mfa:confirm",
 		map[string]any{"code": code}, "", true))
-	recoveryCode := confirmed["recovery_codes"].([]any)[0].(string)
+	return confirmed["recovery_codes"].([]any)[0].(string)
+}
+
+func TestMFALoginRollsBackRecoveryCodeIfSessionCreationFails(t *testing.T) {
+	h := newHarness(t)
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	recoveryCode := enrollRootRecoveryCode(t, h)
 	require.Equal(t, http.StatusOK, h.do(http.MethodPost, "/api/v1/auth/logout", nil, "", true).Code)
 
 	challenge := decode[map[string]any](t, h.login("root", "ChangeMe-12345"))["challenge_id"]
@@ -319,6 +349,32 @@ func TestMFALoginRollsBackRecoveryCodeIfSessionCreationFails(t *testing.T) {
 	h.svc.Sessions = repo
 	rec = h.do(http.MethodPost, "/api/v1/auth/mfa/complete", body, "", true)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+func TestMFACredentialChangeDoesNotConsumeCodeOnRollback(t *testing.T) {
+	h := newHarness(t)
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	body := map[string]any{"current_password": "ChangeMe-12345", "code": enrollRootRecoveryCode(t, h)}
+	path := "/api/v1/me/mfa/recovery-codes:rotate"
+	rec := h.do(http.MethodPost, path, map[string]any{"current_password": "ChangeMe-12345", "code": ""}, "", true)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	state, err := h.svc.MFA.Get(t.Context(), nil, 1)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, state.Failures)
+
+	h.setAuthSettings(func(s *biz.AuthSettings) { s.MFARequiredForAdmins = true })
+	rec = h.do(http.MethodPost, "/api/v1/me/mfa:disable", body, "", true)
+	require.Equal(t, http.StatusConflict, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "LAST_SECOND_FACTOR")
+
+	audit := h.svc.Audit
+	h.svc.Audit = rejectedAudit{audit}
+	rec = h.do(http.MethodPost, path, body, "", true)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	h.svc.Audit = audit
+	rec = h.do(http.MethodPost, path, body, "", true)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, decode[map[string]any](t, rec)["recovery_codes"], 8)
 }
 
 type passwordlessCredentials struct{ biz.CredentialRepo }
@@ -400,10 +456,67 @@ func TestCredentialChangesInvalidateOtherSessionsAndOldStepUp(t *testing.T) {
 	require.Empty(t, decode[map[string]any](t, rec)["step_up_expires_at"])
 }
 
+func seedPasskey(t *testing.T, h *harness, userID int64) {
+	t.Helper()
+	f := newWebAuthnFixture(t)
+	_, err := h.svc.WebAuthn.Create(t.Context(), nil, &biz.WebAuthnCredential{
+		UserID: userID, CredentialID: f.credIDText, PublicKey: f.cose,
+	})
+	require.NoError(t, err)
+}
+
+func TestSecurityStatusDistinguishesTOTPFromPasskeys(t *testing.T) {
+	h := newHarness(t)
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	check := func(mfa, totp bool) {
+		t.Helper()
+		rec := h.do(http.MethodGet, "/api/v1/me/security", nil, "", false)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		status := decode[map[string]any](t, rec)
+		require.Equal(t, mfa, status["mfa_enabled"])
+		require.Equal(t, totp, status["totp_enabled"])
+	}
+	check(false, false)
+	seedPasskey(t, h, 1)
+	check(true, false)
+	enrollMFA(t, h, "ChangeMe-12345")
+	check(true, true)
+	require.NoError(t, h.svc.WebAuthn.DeleteAllForUser(t.Context(), nil, 1))
+	check(true, true)
+}
+
+func TestAdminMFAResetRemovesTargetPasskeys(t *testing.T) {
+	h := newHarness(t)
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	member := iamFixtureUser(t, h, "lost_key")
+	seedPasskey(t, h, member.ID)
+	seedPasskey(t, h, 1)
+	fixtureStepUp(h)
+
+	path := "/api/v1/admin/users/" + strconv.FormatInt(member.ID, 10) + "/mfa:reset"
+	body := map[string]any{"reason": "lost authenticator"}
+	audit := h.svc.Audit
+	h.svc.Audit = rejectedAudit{audit}
+	rec := h.management(http.MethodPost, path, body, "", true)
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	keys, err := h.svc.WebAuthn.ListByUser(t.Context(), nil, member.ID)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	h.svc.Audit = audit
+	rec = h.management(http.MethodPost, path, body, "", true)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	login := decode[map[string]any](t, h.login(member.Username, "FixturePass-123"))
+	require.Equal(t, "authenticated", login["status"])
+	keys, err = h.svc.WebAuthn.ListByUser(t.Context(), nil, 1)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+}
+
 func TestOfflineRootMFARecoveryRevokesBrowserSession(t *testing.T) {
 	h := newHarness(t)
 	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
 	enrollMFA(t, h, "ChangeMe-12345")
+	seedPasskey(t, h, 1)
 	require.NoError(t, h.svc.ResetRootMFA(context.Background(), "root"))
 	require.Equal(t, http.StatusUnauthorized, h.do(http.MethodGet, "/api/v1/me", nil, "", false).Code)
 	rec := h.login("root", "ChangeMe-12345")
@@ -417,6 +530,7 @@ func TestOfflineRootMFARecoveryRevokesBrowserSession(t *testing.T) {
 	audits, _, err := h.svc.Audit.List(context.Background(), nil, biz.AuditFilter{Action: "account.rescue.mfa_reset", Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, audits, 1)
+	require.JSONEq(t, `{"totp_enabled":false,"passkey_count":0,"recovery_codes_remaining":0}`, audits[0].After)
 }
 
 func TestOversizedHTTPRequestIsRejectedForKnownAndChunkedLength(t *testing.T) {
