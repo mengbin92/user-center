@@ -67,6 +67,7 @@ export const ADMIN_PERMISSIONS = [
   'audit.read',
   'audit.export',
   'settings.auth.read',
+  'settings.organization.read',
   'settings.email.read',
   'integration.client.read',
   'integration.delivery.read',

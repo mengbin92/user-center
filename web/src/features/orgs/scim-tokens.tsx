@@ -10,7 +10,6 @@ import { QueryBoundary } from '../../components/query-state'
 import { ReasonDialog } from '../../components/reason-dialog'
 import { TBody, TD, TH, THead, TR, Table } from '../../components/table'
 import { api } from '../../lib/api'
-import { useAuth } from '../../lib/auth'
 import { errorMessage } from '../../lib/errors'
 import { useApiMutation } from '../../lib/mutations'
 import type { SCIMToken } from '../../lib/types'
@@ -23,11 +22,9 @@ import type { SCIMToken } from '../../lib/types'
 type Pending = { kind: 'create' | 'rotate' | 'disable'; token?: SCIMToken }
 
 export function OrganizationSCIMTokens({ orgId }: { orgId: string }) {
-  const { hasAdmin } = useAuth()
   const tokensQuery = useQuery({
     queryKey: ['admin', 'scim-tokens', orgId],
     queryFn: () => api.admin.listSCIMTokens(orgId),
-    enabled: hasAdmin,
     retry: false,
   })
   const [secret, setSecret] = useState<string | null>(null)
@@ -71,8 +68,6 @@ export function OrganizationSCIMTokens({ orgId }: { orgId: string }) {
     invalidate,
     onSuccess: () => setPending(null),
   })
-
-  if (!hasAdmin) return null
 
   const busy = createMutation.isPending || rotateMutation.isPending || disableMutation.isPending
   const items = tokensQuery.data?.items ?? []

@@ -61,6 +61,9 @@ func (uc *SettingsUsecase) UpdateAuth(ctx context.Context, actor ActorContext, i
 	if err != nil {
 		return nil, ErrDependency
 	}
+	if before.Revision != expected {
+		return nil, ConflictRevision(before.Revision)
+	}
 	merged := *before
 	if fields["registration_enabled"] {
 		merged.RegistrationEnabled = in.RegistrationEnabled
@@ -84,6 +87,12 @@ func (uc *SettingsUsecase) UpdateAuth(ctx context.Context, actor ActorContext, i
 		merged.AllowedEmailDomains = in.AllowedEmailDomains
 	}
 	if fields["providers"] {
+		for _, provider := range in.Providers {
+			alreadyAllowed := len(before.Providers) > 0 && oauthProviderEnabled(before.Providers, provider)
+			if provider != ProvidersDisabledAll && uc.OAuth[provider] == nil && !alreadyAllowed {
+				return nil, Validation("登录提供方尚未配置: " + provider)
+			}
+		}
 		merged.Providers = in.Providers
 	}
 	if fields["password_min_classes"] {
@@ -119,14 +128,6 @@ func (uc *SettingsUsecase) UpdateAuth(ctx context.Context, actor ActorContext, i
 	}
 	if in.IdleTimeoutMinutes < 5 || in.IdleTimeoutMinutes > in.SessionTTLMinutes {
 		return nil, Validation("闲置超时不能大于会话有效期")
-	}
-	for _, provider := range in.Providers {
-		if provider == ProvidersDisabledAll {
-			continue
-		}
-		if uc.OAuth[provider] == nil {
-			return nil, Validation("登录提供方尚未配置: " + provider)
-		}
 	}
 	for i, domain := range in.AllowedEmailDomains {
 		domain = strings.ToLower(strings.TrimSpace(domain))

@@ -69,6 +69,9 @@ func (p *githubProvider) Exchange(ctx context.Context, code, redirectURI string)
 	if err := getJSON(ctx, client, p.userInfoURL, &raw); err != nil {
 		return biz.OAuthProfile{}, err
 	}
+	if raw.ID <= 0 {
+		return biz.OAuthProfile{}, biz.ErrOAuthUnavailable
+	}
 	email := raw.Email
 	if email == "" {
 		var emails []struct {

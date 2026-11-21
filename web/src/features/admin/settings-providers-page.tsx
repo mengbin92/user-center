@@ -18,57 +18,47 @@ import { api } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import { formatDateTime } from '../../lib/format'
 import { useApiMutation } from '../../lib/mutations'
-import type { AuthSettings } from '../../lib/types'
 
 export function AdminProvidersPage() {
   const { can } = useAuth()
-  const [pending, setPending] = useState<{ code: string; enable: boolean } | null>(null)
+  const [pending, setPending] = useState<{ enable: boolean; providers: string[]; revision: string } | null>(null)
   const providers = useQuery({
     queryKey: ['admin', 'settings', 'providers'],
-    queryFn: () => api.settings.providers(),
-    retry: false,
-  })
-  const auth = useQuery({
-    queryKey: ['admin', 'settings', 'auth'],
-    queryFn: () => api.settings.auth(),
-    retry: false,
-  })
-
-  const update = useApiMutation({
-    mutationFn: ({ reason }: { reason: string }) => {
-      const current = auth.data as AuthSettings | undefined
-      // "none" is the explicit all-disabled sentinel; an empty list means
-      // "every configured provider enabled" and must never be written by a
-      // toggle, otherwise disabling the last one would silently re-enable all.
-      const list = (current?.providers ?? []).filter((item) => item !== 'none')
-      const code = pending?.code ?? ''
-      const selection = pending?.enable
-        ? Array.from(new Set([...list, code]))
-        : list.filter((item) => item !== code)
-      const next = selection.length === 0 ? ['none'] : selection
-      return api.settings.updateAuth({
-        providers: next,
-        update_mask: 'providers',
-        expected_revision: current?.revision ?? '1',
-        reason,
-      })
+    queryFn: async () => {
+      const [auth, view] = await Promise.all([api.settings.auth(), api.settings.providers()])
+      const items = view.items ?? []
+      const policy = auth.providers ?? []
+      const configured = items.flatMap((item) => item.credential_configured && item.code ? [item.code] : [])
+      const allowed = policy.includes('none') ? [] : policy.length ? policy : configured
+      return { items, allowed, revision: auth.revision }
     },
+    retry: false,
+  })
+  const update = useApiMutation({
+    mutationFn: ({ providers, revision, reason }: { providers: string[]; revision: string; reason: string }) =>
+      api.settings.updateAuth({
+        providers,
+        expected_revision: revision,
+        update_mask: 'providers',
+        reason,
+      }),
     successMessage: '登录提供方状态已更新',
     invalidate: [
       ['admin', 'settings', 'providers'],
       ['admin', 'settings', 'auth'],
+      ['auth', 'context'],
     ],
     onSuccess: () => setPending(null),
   })
 
   const items = providers.data?.items ?? []
-  const configuredList = (auth.data?.providers ?? []).filter(
-    (item) => item !== 'none',
-  )
-  const allDisabled = (auth.data?.providers ?? []).includes('none')
-  const enabled = new Set(
-    allDisabled ? [] : configuredList.length ? configuredList : items.map((i) => i.code ?? ''),
-  )
+  const toggle = (code: string, enable: boolean) => {
+    if (!providers.data?.revision) return
+    const { allowed, revision } = providers.data
+    const selection = enable ? [...allowed, code] : allowed.filter((entry) => entry !== code)
+    // The API treats an empty list as enabling every configured provider.
+    setPending({ enable, providers: selection.length ? selection : ['none'], revision })
+  }
 
   return (
     <div className="space-y-4">
@@ -114,7 +104,8 @@ export function AdminProvidersPage() {
               </THead>
               <TBody>
                 {items.map((item) => {
-                  const active = item.enabled && enabled.has(item.code ?? '')
+                  const allowed = Boolean(item.code && providers.data?.allowed.includes(item.code))
+                  const active = allowed && item.credential_configured
                   return (
                     <TR key={item.code}>
                       <TD>
@@ -125,7 +116,7 @@ export function AdminProvidersPage() {
                       </TD>
                       <TD>
                         <Badge tone={active ? 'success' : 'neutral'}>
-                          {active ? '已启用' : '未启用'}
+                          {active ? '已启用' : allowed ? '已允许，待配置' : '未启用'}
                         </Badge>
                       </TD>
                       <TD>
@@ -154,15 +145,13 @@ export function AdminProvidersPage() {
                           size="xs"
                           variant="ghost"
                           disabled={
-                            !item.credential_configured ||
+                            (!allowed && !item.credential_configured) ||
                             !can('settings.auth.update') ||
-                            !auth.data
+                            !providers.data?.revision || !item.code
                           }
-                          onClick={() =>
-                            setPending({ code: item.code ?? '', enable: !active })
-                          }
+                          onClick={() => item.code && toggle(item.code, !allowed)}
                         >
-                          {active ? '停用' : '启用'}
+                          {allowed ? '停用' : '启用'}
                         </Button>
                       </TD>
                     </TR>
@@ -177,7 +166,7 @@ export function AdminProvidersPage() {
       <ReasonDialog
         open={Boolean(pending)}
         onClose={() => setPending(null)}
-        onConfirm={(reason) => update.mutate({ reason })}
+        onConfirm={(reason) => pending && update.mutate({ ...pending, reason })}
         title={pending?.enable ? '启用登录提供方' : '停用登录提供方'}
         description="变更会写入审计并推进 policy revision；未配置凭据的提供方无法启用。"
         confirmLabel="确认变更"

@@ -132,8 +132,12 @@ export function OrganizationSettingsTab({
         </CardContent>
       </Card>
 
-      <OrganizationSCIMTokens orgId={orgId} />
-      <OrganizationDirectorySync orgId={orgId} />
+      {org.role === 'platform' && (
+        <>
+          <OrganizationSCIMTokens orgId={orgId} />
+          <OrganizationDirectorySync orgId={orgId} />
+        </>
+      )}
 
       <Card>
         <CardHeader

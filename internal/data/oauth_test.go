@@ -29,6 +29,9 @@ func TestGitHubProviderExchange(t *testing.T) {
 		require.Equal(t, "Bearer test-token", r.Header.Get("Authorization"))
 		_, _ = w.Write([]byte(`{"id":12345,"login":"octocat","name":"Octo Cat","email":""}`))
 	})
+	mux.HandleFunc("/incomplete-user", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"login":"octocat"}`))
+	})
 	mux.HandleFunc("/emails", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"email":"other@example.com","primary":false,"verified":true},{"email":"octo@example.com","primary":true,"verified":true}]`))
 	})
@@ -49,6 +52,10 @@ func TestGitHubProviderExchange(t *testing.T) {
 	require.Equal(t, "github", profile.Issuer)
 	require.Equal(t, "Octo Cat", profile.Display)
 	require.Equal(t, "octo@example.com", profile.Email)
+
+	p.userInfoURL = info.URL + "/incomplete-user"
+	_, err = p.Exchange(t.Context(), "code", "http://localhost/callback")
+	require.Error(t, err)
 }
 
 func TestGoogleProviderExchange(t *testing.T) {

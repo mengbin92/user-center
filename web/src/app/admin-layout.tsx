@@ -166,6 +166,20 @@ const GROUPS: NavGroup[] = [
         anyOf: ['settings.auth.read'],
       },
       {
+        to: '/admin/settings/providers',
+        label: '身份提供方',
+        icon: KeyRound,
+        menuKey: 'admin/settings/providers',
+        anyOf: ['settings.auth.read'],
+      },
+      {
+        to: '/admin/settings/organization',
+        label: '组织策略',
+        icon: Building2,
+        menuKey: 'admin/settings/organization',
+        anyOf: ['settings.organization.read'],
+      },
+      {
         to: '/admin/settings/email',
         label: '邮件配置',
         icon: Mail,
