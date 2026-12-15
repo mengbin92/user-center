@@ -144,3 +144,4 @@ V2.3 起角色/分配合法上下文为 `platform` 与 `organization:{id}`：零
 
 - 018 在 tenant_schemas 增加 platform_retired_at。prepared 仅证明结构准备完成，ready 才允许读取已切换的租户。清理凭据与源数据清理共同提交。
 - 019 在 organizations 增加 event_revision，从同一组织历史事件的最大版本初始化。只用于 Outbox 排序，独立于组织编辑版本。
+- 020 在 directory_sources 增加 lease_id 和 lease_until。租约争用不改变配置 revision。运行历史和游标共用提交边界。

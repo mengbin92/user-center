@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/mengbin92/user-center/pkg/jsonx"
@@ -101,10 +101,12 @@ type DirectoryRepo interface {
 	ListSources(context.Context, Tx, int64) ([]*DirectorySource, error)
 	DueSources(context.Context, Tx, time.Time, int) ([]*DirectorySource, error)
 	UpdateSource(context.Context, Tx, *DirectorySource, uint64, bool) (*DirectorySource, error)
-	CompleteAttempt(context.Context, Tx, int64, uint64, string, time.Time) error
+	Claim(context.Context, *DirectorySource, string, time.Time) error
+	CheckLease(context.Context, Tx, int64, string) error
+	Release(context.Context, int64, string) error
 
 	CreateRun(context.Context, Tx, *DirectoryRun) (*DirectoryRun, error)
-	FinishRun(context.Context, Tx, *DirectoryRun) error
+	FinishAttempt(context.Context, *DirectorySource, string, *DirectoryRun) error
 	ListRuns(context.Context, Tx, int64, int) ([]*DirectoryRun, error)
 
 	GetObject(context.Context, Tx, int64, string) (*DirectoryObject, error)
@@ -118,8 +120,6 @@ type DirectoryUsecase struct {
 	Repo       DirectoryRepo
 	Connectors map[string]DirectoryConnector
 	SCIM       *SCIMUsecase
-	workerMu   sync.Mutex
-	running    sync.Map
 }
 
 func NewDirectoryUsecase(s *Services, repo DirectoryRepo, connectors map[string]DirectoryConnector, scim *SCIMUsecase) *DirectoryUsecase {
@@ -242,10 +242,6 @@ func (uc *DirectoryUsecase) UpdateSource(ctx context.Context, actor ActorContext
 	if status != "" && status != DirectoryStatusActive && status != DirectoryStatusPaused {
 		return nil, Validation("status 只能是 active / paused")
 	}
-	if _, busy := uc.running.LoadOrStore(id, struct{}{}); busy {
-		return nil, ErrDirectoryBusy
-	}
-	defer uc.running.Delete(id)
 	var out *DirectorySource
 	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		current, err := uc.Repo.GetSource(ctx, tx, id)
@@ -291,10 +287,6 @@ func (uc *DirectoryUsecase) RotateSecret(ctx context.Context, actor ActorContext
 	if err := uc.directoryReason(reason); err != nil {
 		return nil, err
 	}
-	if _, busy := uc.running.LoadOrStore(id, struct{}{}); busy {
-		return nil, ErrDirectoryBusy
-	}
-	defer uc.running.Delete(id)
 	enc, err := uc.Secrets.Encrypt(secret)
 	if err != nil {
 		return nil, ErrDependency
@@ -343,7 +335,7 @@ func (uc *DirectoryUsecase) TriggerSync(ctx context.Context, actor ActorContext,
 	if err := uc.auditIn(ctx, nil, actor, source.OrganizationID, "directory.sync.triggered", itoa(sourceID), reason); err != nil {
 		return nil, err
 	}
-	return uc.syncOnce(ctx, source.ID, mode)
+	return uc.syncOnce(ctx, source.ID, mode, false)
 }
 
 // ---------------------------------------------------------------------------
@@ -351,11 +343,7 @@ func (uc *DirectoryUsecase) TriggerSync(ctx context.Context, actor ActorContext,
 
 var ErrDirectoryBusy = ConflictCode("DIRECTORY_SYNC_BUSY", "目录源正在处理，请稍后重试")
 
-func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode string) (result *DirectoryRun, resultErr error) {
-	if _, busy := uc.running.LoadOrStore(sourceID, struct{}{}); busy {
-		return nil, ErrDirectoryBusy
-	}
-	defer uc.running.Delete(sourceID)
+func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode string, scheduled bool) (result *DirectoryRun, resultErr error) {
 	source, err := uc.Repo.GetSource(ctx, nil, sourceID)
 	if err != nil {
 		return nil, ErrDependency
@@ -372,42 +360,69 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 	if !ok {
 		return nil, Validation("目录类型没有可用连接器: " + source.Kind)
 	}
+	now := uc.Clock.Now().UTC()
+	if scheduled && source.LastRunAt != nil && now.Sub(*source.LastRunAt) < time.Duration(source.Config.Interval)*time.Second {
+		return nil, ErrDirectoryBusy
+	}
+	lease := uc.IDs.NewID()
+	if err := uc.Repo.Claim(ctx, source, lease, now); err != nil {
+		return nil, err
+	}
+	defer func() {
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := uc.Repo.Release(release, source.ID, lease); err != nil {
+			slog.Error("directory lease release failed", "source_id", source.ID)
+			resultErr = ErrDependency
+		}
+	}()
+	// A stale snapshot cannot mutate a user or mapping after a newer owner takes over.
+	guarded := *uc.Services
+	guarded.Tx = directoryTx{uc.Tx, uc.Repo, source.ID, lease}
+	scoped := *uc
+	scoped.Services = &guarded
+	scoped.SCIM = NewSCIMUsecase(&guarded, uc.SCIM.SCIM)
+	uc = &scoped
 	run := &DirectoryRun{
 		SourceID: source.ID, OrganizationID: source.OrganizationID, Mode: mode,
 		Status: "running", StartedAt: uc.Clock.Now(), CursorBefore: source.Cursor,
 	}
-	created, err := uc.Repo.CreateRun(ctx, nil, run)
-	if err != nil {
+	var created *DirectoryRun
+	if err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		var err error
+		created, err = uc.Repo.CreateRun(ctx, tx, run)
+		return err
+	}); err != nil {
 		return nil, ErrDependency
 	}
 	run = created
 
 	cursorAfter := source.Cursor
 	defer func() {
+		if recover() != nil {
+			run.Status, run.ErrorText = "failed", "directory worker interrupted"
+			result, resultErr = nil, ErrDependency
+		}
 		now := uc.Clock.Now().UTC()
 		run.FinishedAt = &now
 		if run.Status == "running" {
 			run.Status = "succeeded"
-		}
-		if run.Failed > 0 && run.Status == "succeeded" {
-			run.Status = "partial"
-		}
-		finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if mode != DirectoryModeDryRun {
-			if run.Status != "succeeded" {
-				cursorAfter = source.Cursor
+			if run.Failed > 0 {
+				run.Status = "partial"
 			}
-			if err := uc.Repo.CompleteAttempt(finishCtx, nil, source.ID, source.Revision, cursorAfter, run.StartedAt); err != nil {
-				if run.Status == "succeeded" {
-					run.Status = "partial"
-				}
-				run.ErrorText = "cursor update failed"
-			} else {
+			if ctx.Err() != nil {
+				run.Status, run.ErrorText = "failed", "directory sync cancelled"
+			}
+		}
+		if mode != DirectoryModeDryRun {
+			run.CursorAfter = source.Cursor
+			if run.Status == "succeeded" {
 				run.CursorAfter = cursorAfter
 			}
 		}
-		if err := uc.Repo.FinishRun(finishCtx, nil, run); err != nil {
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := uc.Repo.FinishAttempt(finish, source, lease, run); err != nil {
 			result, resultErr = nil, ErrDependency
 		}
 	}()
@@ -437,6 +452,9 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 	}
 	seen := map[string]bool{}
 	for _, record := range snapshot.Records {
+		if ctx.Err() != nil {
+			return run, nil
+		}
 		mapped := directoryExternalID(source.ID, record.ExternalID)
 		if seen[mapped] {
 			run.Status, run.ErrorText = "failed", "duplicate directory object"
@@ -455,6 +473,9 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 		}
 	}
 	for _, record := range snapshot.Records {
+		if ctx.Err() != nil {
+			return run, nil
+		}
 		mapped := directoryExternalID(source.ID, record.ExternalID)
 		if err := uc.syncDirectoryRecord(ctx, source, run, record, mapped); err != nil {
 			run.Failed++
@@ -483,6 +504,9 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 		}
 	}
 	for mapped := range tombstones {
+		if ctx.Err() != nil {
+			return run, nil
+		}
 		obj, err := uc.Repo.GetObject(ctx, nil, source.ID, mapped)
 		if errors.Is(err, ErrResourceNotFound) {
 			continue
@@ -501,7 +525,7 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 		case "delete":
 			err2 = uc.SCIM.DeleteUser(ctx, source.OrganizationID, obj.LocalID)
 			if err2 == nil || errors.Is(err2, ErrResourceNotFound) {
-				err2 = uc.Repo.DeleteObject(ctx, nil, source.ID, mapped)
+				err2 = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error { return uc.Repo.DeleteObject(ctx, tx, source.ID, mapped) })
 				if err2 != nil {
 					err2 = ErrDependency
 				}
@@ -569,9 +593,11 @@ func (uc *DirectoryUsecase) syncDirectoryRecord(ctx context.Context, source *Dir
 		}
 		localID, action = obj.LocalID, "updated"
 	}
-	if err := uc.Repo.UpsertObject(ctx, nil, &DirectoryObject{
-		SourceID: source.ID, OrganizationID: source.OrganizationID,
-		ExternalID: mapped, LocalID: localID, LastSeenAt: run.StartedAt,
+	if err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		return uc.Repo.UpsertObject(ctx, tx, &DirectoryObject{
+			SourceID: source.ID, OrganizationID: source.OrganizationID,
+			ExternalID: mapped, LocalID: localID, LastSeenAt: run.StartedAt,
+		})
 	}); err != nil {
 		return ErrDependency
 	}
@@ -598,12 +624,9 @@ func directoryExternalID(sourceID int64, external string) string {
 // can be slow, and overlapping runs of the same source would fight over the
 // cursor. Failures are recorded on the run row, never returned to the ticker.
 func (uc *DirectoryUsecase) Dispatch(ctx context.Context) {
-	if !uc.workerMu.TryLock() {
-		return
-	}
-	defer uc.workerMu.Unlock()
 	sources, err := uc.Repo.DueSources(ctx, nil, uc.Clock.Now(), 20)
 	if err != nil {
+		slog.Error("directory source scan failed")
 		return
 	}
 	for _, source := range sources {
@@ -612,7 +635,13 @@ func (uc *DirectoryUsecase) Dispatch(ctx context.Context) {
 			return
 		default:
 		}
-		_, _ = uc.syncOnce(ctx, source.ID, DirectoryModeDelta)
+		run, err := uc.syncOnce(ctx, source.ID, DirectoryModeDelta, true)
+		if errors.Is(err, ErrDirectoryBusy) {
+			continue
+		}
+		if err != nil || run.Status != "succeeded" {
+			slog.Error("directory synchronization incomplete", "source_id", source.ID)
+		}
 	}
 }
 
@@ -624,7 +653,23 @@ func (uc *DirectoryUsecase) StartWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			uc.Dispatch(ctx)
+			workerRound("directory", func() { uc.Dispatch(ctx) })
 		}
 	}
+}
+
+type directoryTx struct {
+	TxManager
+	repo  DirectoryRepo
+	id    int64
+	lease string
+}
+
+func (d directoryTx) InTx(ctx context.Context, fn func(context.Context, Tx) error) error {
+	return d.TxManager.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		if err := d.repo.CheckLease(ctx, tx, d.id, d.lease); err != nil {
+			return err
+		}
+		return fn(ctx, tx)
+	})
 }

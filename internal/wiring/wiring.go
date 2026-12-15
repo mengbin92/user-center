@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-kratos/kratos/v3"
@@ -178,20 +179,21 @@ func NewApp(httpSrv *server.HTTPServer, grpcSrv *server.GRPCServer, metricsSrv *
 }
 
 func (a *App) Run(version string) error {
+	var workers sync.WaitGroup
+	ctx, cancel := context.WithCancel(context.Background())
+	defer func() { cancel(); workers.Wait() }()
 	opts := []kratos.Option{
 		kratos.Name("user-center"),
 		kratos.Version(version),
 		kratos.Logger(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))),
 		kratos.Server(a.http.Server, a.grpc.Server, a.metrics),
 		kratos.BeforeStart(a.bootstrap),
-		kratos.BeforeStart(func(ctx context.Context) error {
-			go a.worker.StartWorker(ctx)
+		kratos.BeforeStart(func(context.Context) error {
+			workers.Go(func() { a.worker.StartWorker(ctx) })
+			workers.Go(func() { a.directory.StartWorker(ctx) })
 			return nil
 		}),
-		kratos.BeforeStart(func(ctx context.Context) error {
-			go a.directory.StartWorker(ctx)
-			return nil
-		}),
+		kratos.BeforeStop(func(context.Context) error { cancel(); return nil }),
 	}
 	return kratos.New(opts...).Run()
 }

@@ -41,6 +41,22 @@ func TestRegressionCursor(t *testing.T) {
 	require.Equal(t, "c0", next["cursor_before"])
 }
 
+func TestRegressionFinishRun(t *testing.T) {
+	h := regressionHarness(t)
+	feed, _ := newDirectoryFeed(t)
+	src := createDirectorySource(t, h, orgByCode(t, h, "review-end"), directoryConfigJSON(t, feed.URL, nil))
+	id := src["id"].(string)
+	db := h.d.DB()
+	require.NoError(t, db.Exec("CREATE TRIGGER fail_report BEFORE UPDATE ON directory_sync_runs BEGIN SELECT RAISE(ABORT, 'review failure'); END").Error)
+	r := h.do("POST", "/api/v1/admin/directory-sources/"+id+":sync", map[string]any{"mode": "delta", "reason": "review"}, "", true)
+	require.GreaterOrEqual(t, r.Code, 500)
+	var cursor, status string
+	require.NoError(t, db.Table("directory_sources").Select("cursor_value").Where("id = ?", id).Row().Scan(&cursor))
+	require.NoError(t, db.Table("directory_sync_runs").Select("status").Where("source_id = ?", id).Row().Scan(&status))
+	t.Logf("HTTP %d, run=%s, cursor=%q", r.Code, status, cursor)
+	require.Empty(t, cursor, "must not advance if completion did not commit")
+}
+
 func TestRegressionDeliveryLease(t *testing.T) {
 	h := regressionHarness(t)
 	ctx := t.Context()

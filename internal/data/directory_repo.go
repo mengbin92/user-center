@@ -83,7 +83,7 @@ func (r *directoryRepo) DueSources(ctx context.Context, tx biz.Tx, now time.Time
 	db := r.d.dbOr(tx).WithContext(ctx)
 	rows, err := db.Table("directory_sources AS s").Select("s.*").
 		Joins("JOIN organizations o ON o.id = s.organization_id AND o.status = ?", biz.OrgStatusActive).
-		Where("s.status = ? AND (s.last_run_at IS NULL OR s.last_run_at <= ?)", biz.DirectoryStatusActive, now.Add(-30*time.Second)).
+		Where("s.status = ? AND (s.last_run_at IS NULL OR s.last_run_at <= ?) AND (s.lease_until IS NULL OR s.lease_until <= ?)", biz.DirectoryStatusActive, now.Add(-30*time.Second), now).
 		Order("s.last_run_at ASC, s.id ASC").Rows()
 	if err != nil {
 		return nil, err
@@ -124,27 +124,64 @@ func (r *directoryRepo) UpdateSource(ctx context.Context, tx biz.Tx, s *biz.Dire
 		values["cursor_value"] = ""
 	}
 	res := r.d.dbOr(tx).WithContext(ctx).Model(&directorySourcePO{}).
-		Where("id = ? AND revision = ?", s.ID, expected).Updates(values)
+		Where("id = ? AND revision = ? AND (lease_until IS NULL OR lease_until <= ?)", s.ID, expected, time.Now().UTC()).Updates(values)
 	if res.Error != nil {
 		return nil, res.Error
 	}
 	if res.RowsAffected == 0 {
-		return nil, biz.ConflictRevision(expected)
+		current, err := r.GetSource(ctx, tx, s.ID)
+		if err != nil {
+			return nil, err
+		}
+		if current.Revision == expected {
+			return nil, biz.ErrDirectoryBusy
+		}
+		return nil, biz.ConflictRevision(current.Revision)
 	}
 	return r.GetSource(ctx, tx, s.ID)
 }
 
-func (r *directoryRepo) CompleteAttempt(ctx context.Context, tx biz.Tx, id int64, revision uint64, cursor string, at time.Time) error {
-	res := r.d.dbOr(tx).WithContext(ctx).Model(&directorySourcePO{}).
-		Where("id = ? AND revision = ? AND (last_run_at IS NULL OR last_run_at < ?)", id, revision, at).
-		Updates(map[string]any{"cursor_value": cursor, "last_run_at": at})
-	if res.Error != nil {
-		return res.Error
+const directoryLeaseTTL = 2 * time.Minute
+
+func (r *directoryRepo) Claim(ctx context.Context, s *biz.DirectorySource, lease string, now time.Time) error {
+	db := r.d.db.WithContext(ctx).Model(&directorySourcePO{}).
+		Where("id = ? AND revision = ? AND (lease_until IS NULL OR lease_until <= ?)", s.ID, s.Revision, now)
+	if s.LastRunAt == nil {
+		db = db.Where("last_run_at IS NULL")
+	} else {
+		db = db.Where("last_run_at = ?", *s.LastRunAt)
 	}
-	if res.RowsAffected == 0 {
-		return biz.ConflictRevision(revision)
+	res := db.UpdateColumns(map[string]any{"lease_id": lease, "lease_until": now.Add(directoryLeaseTTL)})
+	if res.Error != nil {
+		return biz.ErrDependency
+	}
+	if res.RowsAffected != 1 {
+		return biz.ErrDirectoryBusy
 	}
 	return nil
+}
+
+// Lock the lease together with each write, renewing while processing long snapshots.
+func (r *directoryRepo) CheckLease(ctx context.Context, tx biz.Tx, id int64, lease string) error {
+	now := time.Now().UTC()
+	db := r.d.dbOr(tx).WithContext(ctx)
+	var row directorySourcePO
+	err := db.Select("lease_until").Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id=? AND lease_id=? AND lease_until>?", id, lease, now).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return biz.ErrDirectoryBusy
+	}
+	if err != nil {
+		return biz.ErrDependency
+	}
+	if row.LeaseUntil.Sub(now) < directoryLeaseTTL/2 {
+		return db.Model(&directorySourcePO{}).Where("id = ? AND lease_id = ?", id, lease).UpdateColumn("lease_until", now.Add(directoryLeaseTTL)).Error
+	}
+	return nil
+}
+func (r *directoryRepo) Release(ctx context.Context, id int64, lease string) error {
+	return r.d.db.WithContext(ctx).Model(&directorySourcePO{}).Where("id=? AND lease_id=?", id, lease).
+		UpdateColumns(map[string]any{"lease_id": "", "lease_until": nil}).Error
 }
 
 func directoryRunToBiz(p directoryRunPO) (*biz.DirectoryRun, error) {
@@ -164,6 +201,12 @@ func directoryRunToBiz(p directoryRunPO) (*biz.DirectoryRun, error) {
 }
 
 func (r *directoryRepo) CreateRun(ctx context.Context, tx biz.Tx, run *biz.DirectoryRun) (*biz.DirectoryRun, error) {
+	// The caller holds the source lease. Repair a run interrupted before its final commit.
+	db := r.d.tenantOr(ctx, tx).WithContext(ctx)
+	if err := db.Model(&directoryRunPO{}).Where("source_id=? AND organization_id=? AND status=?", run.SourceID, run.OrganizationID, "running").
+		Updates(map[string]any{"status": "failed", "finished_at": run.StartedAt, "cursor_after": gorm.Expr("cursor_before"), "error_text": "previous synchronization interrupted"}).Error; err != nil {
+		return nil, err
+	}
 	p := &directoryRunPO{
 		SourceID: run.SourceID, OrganizationID: run.OrganizationID,
 		Mode: run.Mode, Status: run.Status, StartedAt: run.StartedAt,
@@ -175,13 +218,36 @@ func (r *directoryRepo) CreateRun(ctx context.Context, tx biz.Tx, run *biz.Direc
 	return directoryRunToBiz(*p)
 }
 
-func (r *directoryRepo) FinishRun(ctx context.Context, tx biz.Tx, run *biz.DirectoryRun) error {
+func (r *directoryRepo) FinishAttempt(ctx context.Context, source *biz.DirectorySource, lease string, run *biz.DirectoryRun) error {
+	finish := func(db *gorm.DB, table string) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := r.CheckLease(ctx, tx, source.ID, lease); err != nil {
+				return err
+			}
+			if run.Mode != biz.DirectoryModeDryRun {
+				res := tx.Model(&directorySourcePO{}).Where("id=? AND revision=? AND lease_id=?", source.ID, source.Revision, lease).
+					UpdateColumns(map[string]any{"cursor_value": run.CursorAfter, "last_run_at": run.StartedAt})
+				if res.Error != nil {
+					return res.Error
+				}
+				if res.RowsAffected != 1 {
+					return biz.ConflictRevision(source.Revision)
+				}
+			}
+			return finishRun(tx.Table(table), run)
+		})
+	}
+	return r.d.withTenantTables(ctx, source.OrganizationID, func(db *gorm.DB, prefix string) error {
+		return finish(db, prefix+"directory_sync_runs")
+	})
+}
+
+func finishRun(db *gorm.DB, run *biz.DirectoryRun) error {
 	report, err := jsonx.Marshal(run.Report)
 	if err != nil {
 		return err
 	}
-	res := r.d.tenantOr(ctx, tx).WithContext(ctx).Model(&directoryRunPO{}).
-		Where("id = ? AND source_id = ? AND organization_id = ?", run.ID, run.SourceID, run.OrganizationID).Updates(map[string]any{
+	res := db.Where("status = ? AND id = ? AND source_id = ? AND organization_id = ?", "running", run.ID, run.SourceID, run.OrganizationID).Updates(map[string]any{
 		"status": run.Status, "finished_at": run.FinishedAt,
 		"fetched": run.Fetched, "created_count": run.Created, "updated_count": run.Updated,
 		"disabled_count": run.Disabled, "unchanged_count": run.Unchanged, "failed_count": run.Failed,

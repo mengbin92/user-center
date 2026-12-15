@@ -354,9 +354,15 @@ func (uc *IntegrationAdminUsecase) deliver(ctx context.Context, d *Delivery) err
 	return uc.sender.Send(ctx, current.CallbackURL, d.EventType, body)
 }
 
+func workerRound(name string, fn func()) {
+	defer func() {
+		if recover() != nil {
+			slog.Error("worker recovered from panic", "worker", name)
+		}
+	}()
+	fn()
+}
 func (uc *IntegrationAdminUsecase) StartWorker(ctx context.Context) {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
 	for {
@@ -364,13 +370,12 @@ func (uc *IntegrationAdminUsecase) StartWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			if err := uc.Dispatch(ctx); err != nil {
-				slog.Error("outbox dispatch failed", "error", err)
-			}
-		case <-ticker.C:
-			if err := uc.Dispatch(ctx); err != nil {
-				slog.Error("outbox dispatch failed", "error", err)
-			}
+			workerRound("outbox", func() {
+				if err := uc.Dispatch(ctx); err != nil {
+					slog.Error("outbox dispatch failed", "error", err)
+				}
+			})
+			timer.Reset(15 * time.Second)
 		}
 	}
 }
