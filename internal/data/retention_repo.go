@@ -2,8 +2,13 @@ package data
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/mengbin92/user-center/internal/biz"
 )
@@ -89,4 +94,51 @@ func (r *retentionRepo) PurgeWebAuthn(ctx context.Context, tx biz.Tx, userID int
 func itoa(v int64) string {
 	// Deliberately local: retention payloads only ever contain decimal ids.
 	return strconv.FormatInt(v, 10)
+}
+
+func (r *retentionRepo) ExpiredExports(ctx context.Context, now time.Time, limit int) ([]*biz.ExportJob, error) {
+	var rows []exportJobPO
+	err := r.d.db.WithContext(ctx).Where("status=? AND expires_at <= ?", biz.ExportReady, now).Order("expires_at,id").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*biz.ExportJob, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, exportToBiz(row))
+	}
+	return out, nil
+}
+
+// A missing file is a successful retry after a crash between unlink and commit.
+func (r *retentionRepo) ExpireExport(ctx context.Context, tx biz.Tx, job *biz.ExportJob, now time.Time, dir string) (bool, error) {
+	name := job.ArtifactName
+	id, err := uuid.Parse(strings.TrimSuffix(name, ".csv"))
+	if tx == nil || err != nil || name != id.String()+".csv" {
+		return false, biz.ErrDependency
+	}
+	db := r.d.dbOr(tx).WithContext(ctx)
+	res := db.Model(&exportJobPO{}).Where("id=? AND status=? AND expires_at<=? AND artifact_name=?", job.ID, biz.ExportReady, now, name).Update("status", "expired")
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
+	}
+	var n int64
+	if err := db.Model(&exportJobPO{}).Where("artifact_name=? AND id<>?", name, job.ID).Count(&n).Error; err != nil || n > 0 {
+		return false, biz.ErrDependency
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, biz.ErrDependency
+	}
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return true, nil
 }

@@ -4821,6 +4821,7 @@ components:
                     type: string
                 status:
                     type: string
+                    description: A retired artifact keeps its job with status expired.
                 requested_fields:
                     type: string
                 artifact_name:

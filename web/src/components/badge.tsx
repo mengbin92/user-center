@@ -86,6 +86,7 @@ const statusLabels: Record<string, string> = {
   high: '高风险',
   critical: '严重',
   ready: '可下载',
+  expired: '已过期',
   pending: '生成中',
   running: '生成中',
   failed: '失败',

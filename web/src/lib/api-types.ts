@@ -2943,6 +2943,7 @@ export interface components {
         "api.usercenter.v1.ExportJob": {
             id?: string;
             kind?: string;
+            /** @description A retired artifact keeps its job with status expired. */
             status?: string;
             requested_fields?: string;
             artifact_name?: string;

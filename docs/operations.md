@@ -414,7 +414,13 @@ go run ./cmd/retention -config configs/config.yaml -apply -acknowledge=I_HAVE_BA
 
 > 该命令不随服务常驻，也不由容器自动执行；是否纳入定时任务由部署方按合规要求决定。所有写入与审计在同一事务提交，失败不会留下半匿名化账号。
 
-
 ### 清理命令的退出状态与导出制品
 
 RETENTION_DAYS 仅在未设置时取默认值。空值、非正数、带单位、超出时间范围以及 limit 不在 1–1000 内均拒绝。逐项失败仍输出完整 JSON，命令以非零退出。保全项不属于失败。
+
+导出文件在下载期满后才可回收。该模式与账号匿名化分开，须挂载服务实际使用的同一 ARTIFACT_DIR，多个实例共用制品卷。先执行预演并核对 export_ids，确认备份和本地保留要求后才允许应用。
+
+    go run ./cmd/retention -expired-exports -limit 100
+    go run ./cmd/retention -expired-exports -limit 100 -apply -acknowledge=I_HAVE_BACKED_UP
+
+仅处理 ready 且已到期的任务及其唯一 UUID 文件。保留历史任务和审计。文件已缺失允许重试，路径异常、共享文件名、目录或软链接均不得删除。批量任务不会主动调度。

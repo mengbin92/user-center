@@ -944,15 +944,16 @@ func (x *PermissionSummary) GetScope() string {
 }
 
 type ExportJob struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Kind            string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Status          string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	RequestedFields string                 `protobuf:"bytes,4,opt,name=requested_fields,json=requestedFields,proto3" json:"requested_fields,omitempty"`
-	ArtifactName    string                 `protobuf:"bytes,5,opt,name=artifact_name,json=artifactName,proto3" json:"artifact_name,omitempty"`
-	ExpiresAt       string                 `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	CreatedAt       string                 `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	Error           string                 `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Kind  string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// A retired artifact keeps its job with status expired.
+	Status          string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	RequestedFields string `protobuf:"bytes,4,opt,name=requested_fields,json=requestedFields,proto3" json:"requested_fields,omitempty"`
+	ArtifactName    string `protobuf:"bytes,5,opt,name=artifact_name,json=artifactName,proto3" json:"artifact_name,omitempty"`
+	ExpiresAt       string `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedAt       string `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Error           string `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }

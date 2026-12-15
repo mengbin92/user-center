@@ -236,7 +236,7 @@ func BuildServices(d *data.Data, b *conf.Bootstrap) *biz.Services {
 		data.NewOIDCClientRepo(d), data.NewOIDCCodeRepo(d), data.NewOIDCConsentRepo(d), nil, data.NewWebAuthnRepo(d),
 		data.NewOrganizationRepo(d), data.NewOrgIAMRepo(d), d,
 		data.Clock{}, data.IDs{}, data.NewSecretBox(sec),
-		map[string]biz.OAuthProvider{}, nil,
+		map[string]biz.OAuthProvider{}, &biz.RuntimeConfig{ArtifactDir: envOr("ARTIFACT_DIR", "artifacts")},
 	)
 }
 

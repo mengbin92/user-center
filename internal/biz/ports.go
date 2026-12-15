@@ -353,6 +353,8 @@ type OIDCCodeRepo interface {
 // RetentionRepo owns the personal-data cleanup primitives. All writes take a
 // transaction so anonymization, purges, audit and event commit atomically.
 type RetentionRepo interface {
+	ExpiredExports(context.Context, time.Time, int) ([]*ExportJob, error)
+	ExpireExport(context.Context, Tx, *ExportJob, time.Time, string) (bool, error)
 	ListRetentionCandidates(context.Context, Tx, time.Time, int) ([]*User, error)
 	HasLegalHold(context.Context, Tx, int64) (bool, error)
 	AddLegalHold(context.Context, Tx, *LegalHold) error

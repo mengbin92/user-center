@@ -51,6 +51,7 @@ func run() error {
 		}
 		defaultDays = n
 	}
+	exports := flag.Bool("expired-exports", false, "only remove expired export files, keeping their job records")
 	confPath := flag.String("config", "configs/config.yaml", "bootstrap config path")
 	apply := flag.Bool("apply", false, "actually anonymize (default is dry-run)")
 	ack := flag.String("acknowledge", "", "type "+acknowledgePhrase+" to confirm a backup exists")
@@ -64,7 +65,7 @@ func run() error {
 	if err := validateOptions(*days, *limit); err != nil {
 		return err
 	}
-	if flag.NArg() != 0 || *holdUser != "" && *releaseUser != "" || (*holdUser != "" || *releaseUser != "") && *apply {
+	if flag.NArg() != 0 || *holdUser != "" && *releaseUser != "" || (*holdUser != "" || *releaseUser != "") && (*exports || *apply) {
 		return fmt.Errorf("conflicting retention operations or extra arguments")
 	}
 
@@ -89,6 +90,13 @@ func run() error {
 	ctx := biz.WithRequestID(context.Background(), uuid.NewString())
 	uc := biz.NewRetentionUsecase(wiring.BuildServices(d, bootstrap), data.NewRetentionRepo(d))
 
+	if *exports {
+		report, err := uc.CleanExports(ctx, *limit, !*apply)
+		if err != nil {
+			return err
+		}
+		return printReport(report, report.Failed)
+	}
 	if *holdUser != "" {
 		id, err := biz.ParseID(*holdUser, "hold-user")
 		if err != nil {

@@ -3,6 +3,8 @@ package server_test
 import (
 	"context"
 	"math"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -150,4 +152,37 @@ func TestRetentionDoesNotTouchRecentOrActiveAccounts(t *testing.T) {
 	kept, err := h.svc.Users.Get(ctx, nil, recent.ID)
 	require.NoError(t, err)
 	require.Equal(t, "recent@example.com", kept.Email)
+}
+
+func TestExportCleanup(t *testing.T) {
+	h := newHarness(t)
+	uc := retentionUsecase(h)
+	ctx := t.Context()
+	require.NoError(t, os.MkdirAll(h.artDir, 0700))
+	create := func(name string, expiry time.Time) *biz.ExportJob {
+		job, err := h.svc.Exports.Create(ctx, nil, &biz.ExportJob{Kind: "users", Status: biz.ExportReady, ArtifactName: name, ExpiresAt: expiry})
+		require.NoError(t, err)
+		return job
+	}
+	past := time.Now().UTC().Add(-time.Hour)
+	file := create(h.svc.IDs.NewID()+".csv", past)
+	live := create(h.svc.IDs.NewID()+".csv", time.Now().UTC().Add(time.Hour))
+	for _, j := range []*biz.ExportJob{file, live} {
+		require.NoError(t, os.WriteFile(filepath.Join(h.artDir, j.ArtifactName), []byte("id"), 0600))
+	}
+	create(h.svc.IDs.NewID()+".csv", past)
+	create("../invalid.csv", past)
+	dry, err := uc.CleanExports(ctx, 100, true)
+	require.NoError(t, err)
+	require.Len(t, dry.Candidates, 3)
+	require.FileExists(t, filepath.Join(h.artDir, file.ArtifactName))
+	applied, err := uc.CleanExports(ctx, 100, false)
+	require.NoError(t, err)
+	require.Equal(t, 2, applied.Cleaned)
+	require.Equal(t, 1, applied.Failed)
+	require.NoFileExists(t, filepath.Join(h.artDir, file.ArtifactName))
+	require.FileExists(t, filepath.Join(h.artDir, live.ArtifactName))
+	again, err := uc.CleanExports(ctx, 100, false)
+	require.NoError(t, err)
+	require.Zero(t, again.Cleaned)
 }

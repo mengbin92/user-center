@@ -179,3 +179,43 @@ func (uc *RetentionUsecase) anonymize(ctx context.Context, userID int64, at, cut
 	})
 	return changed && err == nil, err
 }
+
+type ExportRetentionReport struct {
+	DryRun     bool     `json:"dry_run"`
+	Candidates []string `json:"export_ids"`
+	Cleaned    int      `json:"cleaned"`
+	Failed     int      `json:"failed"`
+}
+
+func (uc *RetentionUsecase) CleanExports(ctx context.Context, limit int, dry bool) (*ExportRetentionReport, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, Validation("limit 必须为 1-1000")
+	}
+	now := uc.Clock.Now().UTC()
+	jobs, err := uc.repo.ExpiredExports(ctx, now, limit)
+	if err != nil {
+		return nil, ErrDependency
+	}
+	report := &ExportRetentionReport{DryRun: dry}
+	for _, j := range jobs {
+		report.Candidates = append(report.Candidates, itoa(j.ID))
+		if dry {
+			continue
+		}
+		var changed bool
+		err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+			var err error
+			changed, err = uc.repo.ExpireExport(ctx, tx, j, now, uc.ArtifactDir)
+			if err != nil || !changed {
+				return err
+			}
+			return uc.systemAudit(ctx, tx, "export.artifact.expired", j.ID, "expired export")
+		})
+		if err != nil {
+			report.Failed++
+		} else if changed {
+			report.Cleaned++
+		}
+	}
+	return report, nil
+}

@@ -111,6 +111,7 @@ message PermissionSummary {
 message ExportJob {
   string id = 1;
   string kind = 2;
+  // A retired artifact keeps its job with status expired.
   string status = 3;
   string requested_fields = 4;
   string artifact_name = 5;
