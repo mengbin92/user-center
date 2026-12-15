@@ -13,6 +13,7 @@ import { Field, Input } from '../../components/input'
 import { ReasonDialog } from '../../components/reason-dialog'
 import { QueryBoundary } from '../../components/query-state'
 import {
+  Pagination,
   TBody,
   TD,
   TH,
@@ -32,16 +33,19 @@ export function OrganizationAuditsTab({
   orgId: string
   active: boolean
 }) {
+  const [offset, setOffset] = useState(0)
+  const pageSize = 50
   const [action, setAction] = useState('')
   const [applied, setApplied] = useState('')
   const [exportOpen, setExportOpen] = useState(false)
 
   const auditsQuery = useQuery({
-    queryKey: ['orgs', orgId, 'audits', applied],
+    queryKey: ['orgs', orgId, 'audits', applied, offset],
     queryFn: () =>
       api.orgs.listAudits(orgId, {
         action: applied || undefined,
-        page_size: 50,
+        page_size: pageSize,
+        offset,
       }),
     retry: false,
     enabled: active,
@@ -109,6 +113,7 @@ export function OrganizationAuditsTab({
             className="flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault()
+              setOffset(0)
               setApplied(action.trim())
             }}
           >
@@ -131,6 +136,7 @@ export function OrganizationAuditsTab({
                 type="button"
                 onClick={() => {
                   setAction('')
+                  setOffset(0)
                   setApplied('')
                 }}
               >
@@ -172,6 +178,15 @@ export function OrganizationAuditsTab({
               </TBody>
             </Table>
           )}
+          <Pagination
+            total={total}
+            pageIndex={offset / pageSize + 1}
+            hasNext={offset + items.length < total}
+            onPrev={() => setOffset(Math.max(0, offset - pageSize))}
+            onNext={() => setOffset(offset + pageSize)}
+            onRefresh={() => void auditsQuery.refetch()}
+            loading={auditsQuery.isFetching}
+          />
         </QueryBoundary>
       </Card>
 

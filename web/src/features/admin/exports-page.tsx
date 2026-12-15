@@ -185,7 +185,7 @@ export function AdminExportsPage() {
                 </TBody>
               </Table>
               <Pagination
-                total={exportsQuery.data?.meta?.total_size ?? items.length}
+                pageCount={items.length}
                 pageIndex={tokens.length}
                 hasNext={Boolean(nextToken)}
                 onPrev={() =>

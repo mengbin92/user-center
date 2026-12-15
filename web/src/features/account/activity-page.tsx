@@ -65,7 +65,7 @@ export function ActivityPage() {
             安全事件
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            最近 20 条登录、MFA、会话与敏感操作记录。IP 与设备信息已脱敏。
+            登录、MFA、会话与敏感操作记录，每页最多 20 条。IP 与设备信息已脱敏。
           </p>
         </div>
         <Button
@@ -136,7 +136,7 @@ export function ActivityPage() {
                 </TBody>
               </Table>
               <Pagination
-                total={eventsQuery.data?.meta?.total_size ?? items.length}
+                pageCount={items.length}
                 pageIndex={tokens.length}
                 hasNext={Boolean(nextToken)}
                 onPrev={goPrev}

@@ -578,16 +578,17 @@ func (r *exportRepo) Get(ctx context.Context, id int64) (*biz.ExportJob, error) 
 func (r *exportRepo) ListByActor(ctx context.Context, actorID int64, limit int, offsetRaw string) ([]*biz.ExportJob, string, error) {
 	offset, _ := strconv.Atoi(offsetRaw)
 	var rows []exportJobPO
-	if err := r.d.db.WithContext(ctx).Where("actor_user_id = ?", actorID).Order("id DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := r.d.db.WithContext(ctx).Where("actor_user_id = ?", actorID).Order("id DESC").Offset(offset).Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, "", err
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = strconv.Itoa(offset + limit)
 	}
 	out := make([]*biz.ExportJob, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, exportToBiz(p))
-	}
-	next := ""
-	if len(rows) == limit {
-		next = strconv.Itoa(offset + limit)
 	}
 	return out, next, nil
 }

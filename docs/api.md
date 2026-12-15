@@ -338,3 +338,4 @@ GET  /oidc/userinfo                      Bearer access token
 | GET /api/v1/me、/me/security 与用户详情 | 因素状态读取失败返回 503，不能解释为未绑定 |
 | POST /api/v1/orgs | 隔离环境等待建库时返回 409 TENANT_SCHEMA_PENDING，原创建人保留同一 code 重试 |
 | 用户和审计导出 | 超过 100000 行返回参数错误。读取角色失败不能产生 ready 任务。下载期为 24 小时，清理后任务状态 expired |
+| GET /api/v1/orgs/{id}/audits | 使用 offset 与 page_size，返回 total。安全事件和导出列表使用 next_page_token，不承诺全量总数 |

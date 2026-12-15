@@ -541,8 +541,13 @@ func (r *securityEventRepo) ListByUser(ctx context.Context, tx biz.Tx, userID in
 		limit = 20
 	}
 	var rows []securityEventPO
-	if err := r.d.dbOr(tx).WithContext(ctx).Where("user_id = ?", userID).Order("occurred_at DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := r.d.dbOr(tx).WithContext(ctx).Where("user_id = ?", userID).Order("occurred_at DESC, event_id DESC").Offset(offset).Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, "", err
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = strconv.Itoa(offset + limit)
 	}
 	out := make([]*biz.SecurityEvent, 0, len(rows))
 	for _, p := range rows {
@@ -551,10 +556,6 @@ func (r *securityEventRepo) ListByUser(ctx context.Context, tx biz.Tx, userID in
 			Result: p.Result, IPMasked: p.IPMasked, UserAgentSummary: p.UserAgentSummary,
 			RequestID: p.RequestID, OccurredAt: p.OccurredAt.UTC(),
 		})
-	}
-	next := ""
-	if len(rows) == limit {
-		next = strconv.Itoa(offset + limit)
 	}
 	return out, next, nil
 }

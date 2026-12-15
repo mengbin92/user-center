@@ -428,12 +428,12 @@ func (uc *UserUsecase) SecurityEvents(ctx context.Context, actor ActorContext, p
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	items, _, err := uc.Events.ListByUser(ctx, nil, actor.User.ID, pageSize, itoa(int64(offset)))
+	items, more, err := uc.Events.ListByUser(ctx, nil, actor.User.ID, pageSize, itoa(int64(offset)))
 	if err != nil {
 		return nil, "", ErrDependency
 	}
 	next := ""
-	if len(items) == pageSize {
+	if more != "" {
 		next = EncodePageToken(offset+len(items), "self-events")
 	}
 	return items, next, nil
@@ -1121,12 +1121,12 @@ func (uc *UserUsecase) ListExports(ctx context.Context, actor ActorContext, page
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	items, _, err := uc.Exports.ListByActor(ctx, actor.User.ID, pageSize, itoa(int64(offset)))
+	items, more, err := uc.Exports.ListByActor(ctx, actor.User.ID, pageSize, itoa(int64(offset)))
 	if err != nil {
 		return nil, "", ErrDependency
 	}
 	next := ""
-	if len(items) == pageSize {
+	if more != "" {
 		next = EncodePageToken(offset+len(items), "exports")
 	}
 	return items, next, nil

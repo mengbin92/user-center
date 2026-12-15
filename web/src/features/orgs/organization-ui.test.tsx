@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -277,7 +277,7 @@ describe('organization IAM and tenant audit tabs', () => {
           occurred_at: '2026-11-04T10:00:00Z',
         },
       ],
-      total: '1',
+      total: '51',
     })
     renderRoute(authValue([]), '/orgs/7?tab=audits')
 
@@ -285,7 +285,12 @@ describe('organization IAM and tenant audit tabs', () => {
     expect(api.orgs.listAudits).toHaveBeenCalledWith('7', {
       action: undefined,
       page_size: 50,
+      offset: 0,
     })
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    await waitFor(() => expect(api.orgs.listAudits).toHaveBeenLastCalledWith('7', {
+      action: undefined, page_size: 50, offset: 50,
+    }))
     expect(api.orgs.listRoles).not.toHaveBeenCalled()
   })
 })

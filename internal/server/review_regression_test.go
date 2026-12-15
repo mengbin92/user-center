@@ -286,6 +286,19 @@ func TestRegressionRolePreview(t *testing.T) {
 	require.Equal(t, "1", fmt.Sprint(body["affected_user_count"]))
 }
 
+func TestRegressionLastPage(t *testing.T) {
+	h := regressionHarness(t)
+	r := h.management("POST", "/api/v1/admin/users:export", map[string]any{"fields": []string{"id"}, "reason": "review"}, "", true)
+	require.Equal(t, 200, r.Code)
+	r = h.do("GET", "/api/v1/admin/exports?page_size=1", nil, "", false)
+	require.Equal(t, 200, r.Code)
+	result := decode[map[string]any](t, r)
+	require.Len(t, result["items"], 1)
+	next := result["meta"].(map[string]any)["next_page_token"]
+	t.Logf("one export, page size 1, has next=%v", next != nil && next != "")
+	require.True(t, next == nil || next == "")
+}
+
 func TestRegressionBatchCapacity(t *testing.T) {
 	h := regressionHarness(t)
 	first := iamFixtureUser(t, h, "review_cap_a")
