@@ -135,20 +135,10 @@ func (s *MeService) GetSecurity(ctx context.Context, _ *usercv1.GetSecurityReque
 	if err != nil {
 		return nil, err
 	}
-	settings, cfgErr := s.security.AuthConfig(ctx)
-	mfaRequired := false
-	if cfgErr == nil && settings.MFARequiredForAdmins && !status.MFAEnabled {
-		for _, role := range actor.User.Roles {
-			if role.Code == "root" || role.Code == "admin" {
-				mfaRequired = true
-				break
-			}
-		}
-	}
 	return &usercv1.SecurityStatus{
 		MfaEnabled: status.MFAEnabled, TotpEnabled: status.TOTPEnabled, PasswordAvailable: status.PasswordAvailable,
 		RecoveryCodesRemaining: int32(status.RecoveryCodesRemaining), StepUpVerified: !status.StepUpUntil.IsZero(),
-		StepUpExpiresAt: ts(status.StepUpUntil), MfaRequired: mfaRequired,
+		StepUpExpiresAt: ts(status.StepUpUntil), MfaRequired: status.MFARequired,
 		PasswordChangeRequired: actor.PasswordChangeRequired,
 	}, nil
 }

@@ -312,6 +312,16 @@ func TestRegressionBatchCapacity(t *testing.T) {
 	require.Empty(t, preview.Eligible)
 }
 
+func TestRegressionFactorRead(t *testing.T) {
+	h := regressionHarness(t)
+	h.svc.MFA = failingMFA{MFARepo: h.svc.MFA}
+	me := h.do("GET", "/api/v1/me", nil, "", false)
+	security := h.do("GET", "/api/v1/me/security", nil, "", false)
+	t.Logf("MFA repo down: profile HTTP %d, security HTTP %d", me.Code, security.Code)
+	require.Equal(t, 503, security.Code)
+	require.Equal(t, 503, me.Code)
+}
+
 func TestRegressionPreparedSchemaVisibility(t *testing.T) {
 	h := newHarnessFor(t, &conf.Data{
 		Database: &conf.Database{Driver: "sqlite", Source: "file:" + filepath.Join(t.TempDir(), "platform.db")},

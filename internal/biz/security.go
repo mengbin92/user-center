@@ -17,6 +17,7 @@ import (
 )
 
 type SecurityStatus struct {
+	MFARequired            bool
 	MFAEnabled             bool
 	TOTPEnabled            bool
 	PasswordAvailable      bool
@@ -47,6 +48,13 @@ func (uc *SecurityUsecase) Status(ctx context.Context, actor ActorContext) (*Sec
 		if err != nil {
 			return nil, err
 		}
+	}
+	if !status.MFAEnabled && adminRole(actor.User) {
+		settings, err := uc.Settings.GetAuth(ctx, nil)
+		if err != nil {
+			return nil, ErrDependency
+		}
+		status.MFARequired = settings.MFARequiredForAdmins
 	}
 	return status, nil
 }
@@ -429,13 +437,4 @@ func generateRecoveryCodes() ([]string, []string, error) {
 		hashes = append(hashes, hex.EncodeToString(sum[:]))
 	}
 	return codes, hashes, nil
-}
-
-// AuthConfig exposes the effective authentication policy to security views.
-func (uc *SecurityUsecase) AuthConfig(ctx context.Context) (*AuthSettings, error) {
-	s, err := uc.Settings.GetAuth(ctx, nil)
-	if err != nil {
-		return nil, ErrDependency
-	}
-	return s, nil
 }

@@ -335,5 +335,6 @@ GET  /oidc/userinfo                      Bearer access token
 | POST /api/v1/admin/iam/assignments:preview 和 :batch-preview | 可选 starts_at，RFC3339，缺省为当前时间。预览考虑整批容量，提交仍在事务内复核 |
 | POST /api/v1/admin/iam/roles/{id}:preview | affected_user_count 统计当前直接持有与经有效子角色继承的潜在影响人数，同一用户只计一次 |
 | GET /api/v1/me/authorization 与 GetSessionAuthorization | 相同操作和效果可以有多条 scope，只有三字段完全相同才去重 |
+| GET /api/v1/me、/me/security 与用户详情 | 因素状态读取失败返回 503，不能解释为未绑定 |
 | POST /api/v1/orgs | 隔离环境等待建库时返回 409 TENANT_SCHEMA_PENDING，原创建人保留同一 code 重试 |
 | 用户和审计导出 | 超过 100000 行返回参数错误。读取角色失败不能产生 ready 任务。下载期为 24 小时，清理后任务状态 expired |

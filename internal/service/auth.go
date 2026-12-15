@@ -70,7 +70,7 @@ func (s *AuthService) Login(ctx context.Context, req *usercv1.LoginRequest) (*us
 	}
 	reply := &usercv1.LoginReply{
 		Status: result.Status, PasswordChangeRequired: result.PasswordChangeRequired,
-		MfaEnrollmentRequired: s.uc.MFAEnrollmentRequired(ctx, result.User),
+		MfaEnrollmentRequired: result.MFAEnrollmentRequired,
 		RecycledSessions:      int32(result.RecycledSessions),
 	}
 	if result.WebAuthnChallenge != "" {

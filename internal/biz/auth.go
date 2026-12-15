@@ -31,6 +31,7 @@ type LoginInput struct {
 }
 
 type LoginResult struct {
+	MFAEnrollmentRequired  bool
 	Status                 string
 	ChallengeID            string
 	ChallengeExpires       time.Time
@@ -291,20 +292,24 @@ func (uc *AuthUsecase) login(ctx context.Context, in LoginInput, appID string) (
 		return mfa, err
 	}
 
+	// beginLoginMFA already confirmed that this password login has no enrolled factor.
+	user.Roles, err = uc.Users.RolesForUser(ctx, nil, user.ID)
+	if err != nil {
+		return nil, ErrDependency
+	}
+	settings, err := uc.Settings.GetAuth(ctx, nil)
+	if err != nil {
+		return nil, ErrDependency
+	}
 	session, raw, err := uc.issueSessionFor(ctx, user, in.UserAgent, in.IP, appID)
 	if err != nil {
 		return nil, err
 	}
-	// Report expiry in the login reply so the UI can route straight to the
-	// change-password screen. ValidateSession enforces the same rule on every
-	// later request, so this is a UX hint, not the only guard.
-	changeRequired := cred.MustChangePassword
-	if settings, serr := uc.Settings.GetAuth(ctx, nil); serr == nil {
-		changeRequired = changeRequired || PasswordExpired(cred.ChangedAt, settings.PasswordPolicy(), uc.Clock.Now())
-	}
+	changeRequired := cred.MustChangePassword || PasswordExpired(cred.ChangedAt, settings.PasswordPolicy(), uc.Clock.Now())
 	return &LoginResult{
-		Status: "authenticated", User: uc.publicUser(ctx, user), Session: session,
-		RawToken: raw, Remember: in.Remember, PasswordChangeRequired: changeRequired,
+		Status: "authenticated", User: user, Session: session,
+		MFAEnrollmentRequired: settings.MFARequiredForAdmins && adminRole(user),
+		RawToken:              raw, Remember: in.Remember, PasswordChangeRequired: changeRequired,
 		RecycledSessions: session.EvictedSessions,
 	}, nil
 }
@@ -866,26 +871,13 @@ func emailDomainAllowed(email string, allowed []string) bool {
 	return false
 }
 
-// MFAEnrollmentRequired reports whether the account must bind a second factor
-// before management calls are accepted. Authentication itself is not blocked,
-// otherwise a root account could never enroll.
-func (uc *AuthUsecase) MFAEnrollmentRequired(ctx context.Context, user *User) bool {
-	if user == nil {
-		return false
-	}
-	isAdmin := false
-	for _, r := range user.Roles {
-		if r.Code == "root" || r.Code == "admin" {
-			isAdmin = true
-			break
+func adminRole(user *User) bool {
+	if user != nil {
+		for _, r := range user.Roles {
+			if r.Code == "root" || r.Code == "admin" {
+				return true
+			}
 		}
 	}
-	if !isAdmin {
-		return false
-	}
-	settings, err := uc.Settings.GetAuth(ctx, nil)
-	if err != nil || !settings.MFARequiredForAdmins {
-		return false
-	}
-	return !uc.HasSecondFactor(ctx, user.ID)
+	return false
 }

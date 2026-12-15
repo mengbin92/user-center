@@ -53,9 +53,18 @@ func (uc *UserUsecase) Me(ctx context.Context, actor ActorContext) (*User, error
 	if err != nil {
 		return nil, ErrUserNotFound
 	}
-	roles, _ := uc.Users.RolesForUser(ctx, nil, u.ID)
-	u.Roles = roles
-	u.MFAEnabled = uc.HasSecondFactor(ctx, u.ID)
+	return uc.userFactors(ctx, u)
+}
+func (uc *UserUsecase) userFactors(ctx context.Context, u *User) (*User, error) {
+	var err error
+	u.Roles, err = uc.Users.RolesForUser(ctx, nil, u.ID)
+	if err != nil {
+		return nil, ErrDependency
+	}
+	u.MFAEnabled, err = uc.hasSecondFactorInTx(ctx, nil, u.ID)
+	if err != nil {
+		return nil, err
+	}
 	return u, nil
 }
 
@@ -539,8 +548,9 @@ func (uc *UserUsecase) loadUserWithRoles(ctx context.Context, actor ActorContext
 	if err != nil {
 		return nil, ErrUserNotFound
 	}
-	u.Roles, _ = uc.Users.RolesForUser(ctx, nil, id)
-	u.MFAEnabled = uc.HasSecondFactor(ctx, u.ID)
+	if _, err = uc.userFactors(ctx, u); err != nil {
+		return nil, err
+	}
 	if d, derr := uc.Decide(ctx, actor, "identity.user.contact.read", id, false); derr != nil || !d.Allowed {
 		u.Email, u.EmailNormalized = "", ""
 	}

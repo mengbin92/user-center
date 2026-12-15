@@ -335,17 +335,7 @@ func (s *Services) requireAdminMFA(ctx context.Context, actor ActorContext) erro
 }
 
 func (s *Services) requireAdminMFAInTx(ctx context.Context, tx Tx, actor ActorContext) error {
-	if actor.User == nil {
-		return nil
-	}
-	isAdmin := false
-	for _, r := range actor.User.Roles {
-		if r.Code == "root" || r.Code == "admin" {
-			isAdmin = true
-			break
-		}
-	}
-	if !isAdmin {
+	if !adminRole(actor.User) {
 		return nil
 	}
 	settings, err := s.Settings.GetAuth(ctx, tx)
@@ -355,7 +345,11 @@ func (s *Services) requireAdminMFAInTx(ctx context.Context, tx Tx, actor ActorCo
 	if !settings.MFARequiredForAdmins {
 		return nil
 	}
-	if s.hasSecondFactorInTx(ctx, tx, actor.User.ID) {
+	enrolled, err := s.hasSecondFactorInTx(ctx, tx, actor.User.ID)
+	if err != nil {
+		return err
+	}
+	if enrolled {
 		return nil
 	}
 	return ErrMFAEnrollmentReq
