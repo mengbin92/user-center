@@ -3884,6 +3884,8 @@ export interface components {
             archived_at?: string;
             mfa_enabled?: boolean;
             roles?: components["schemas"]["api.usercenter.v1.RoleRef"][];
+            /** @description CreateUser only. sent, failed or not_requested. Sent means accepted by the delivery channel. */
+            activation_status?: string;
         };
         "api.usercenter.v1.UsersReply": {
             items?: components["schemas"]["api.usercenter.v1.User"][];

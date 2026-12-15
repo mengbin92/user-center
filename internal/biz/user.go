@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -600,8 +601,8 @@ func (uc *UserUsecase) CreateUser(ctx context.Context, actor ActorContext, in Cr
 		}
 	}
 	roleIDs := []int64{member.ID}
-	if hash == "" && in.Email == "" {
-		return nil, Validation("未设置初始密码时必须提供激活邮箱")
+	if (hash == "" || in.SendActivation) && in.Email == "" {
+		return nil, Validation("发送激活邮件需要提供邮箱")
 	}
 	now := uc.Clock.Now().UTC()
 	// An account created without an initial password has no password age; leave
@@ -658,28 +659,36 @@ func (uc *UserUsecase) CreateUser(ctx context.Context, actor ActorContext, in Cr
 	if err != nil {
 		return nil, err
 	}
+	created.ActivationStatus = "not_requested"
 	if hash == "" || in.SendActivation {
-		uc.createActivation(ctx, created, actor)
+		result := "success"
+		created.ActivationStatus = "sent"
+		if err := uc.createActivation(ctx, created); err != nil {
+			created.ActivationStatus = "failed"
+			result = "failure"
+		}
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := uc.audit(auditCtx, nil, actor, "identity.user.activation.send", itoa(created.ID), "{}", "{}", "{}", "account activation", result); err != nil {
+			slog.Error("activation audit unavailable", "user_id", created.ID)
+		}
 	}
-	created.Roles, _ = uc.Users.RolesForUser(ctx, nil, created.ID)
+	created.Roles = []RoleRef{{ID: member.ID, Code: member.Code, Name: member.Name}}
 	return created, nil
 }
 
-func (uc *UserUsecase) createActivation(ctx context.Context, user *User, actor ActorContext) {
-	if user.Email == "" {
-		return
-	}
+func (uc *UserUsecase) createActivation(ctx context.Context, user *User) error {
 	id, code, _, err := uc.storePasswordResetChallenge(ctx, user, uc.ActivationTTL)
 	if err != nil {
-		return
+		return err
 	}
 	link := uc.passwordResetLink(id, code)
 	body := fmt.Sprintf("你的账号已创建。请通过以下链接设置密码：\n\n%s\n\n链接 %d 分钟内有效。", link, int(uc.ActivationTTL.Minutes()))
 	if err := uc.Mail.Send(ctx, user.Email, "用户中心账号激活", body); err != nil {
 		_ = uc.Challenges.Delete(ctx, "password_reset", id)
-		return
+		return err
 	}
-	_ = uc.audit(ctx, nil, actor, "identity.user.activation.send", itoa(user.ID), "{}", "{}", "{}", "account activation", "success")
+	return nil
 }
 
 func (uc *UserUsecase) UpdateUser(ctx context.Context, actor ActorContext, id int64, in UpdateUserInput) (*User, error) {

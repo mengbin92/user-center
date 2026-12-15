@@ -6670,6 +6670,9 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/api.usercenter.v1.RoleRef'
+                activation_status:
+                    type: string
+                    description: CreateUser only. sent, failed or not_requested. Sent means accepted by the delivery channel.
             description: |-
                 User is the account projection returned by the API. Numeric IDs and
                  revisions are decimal strings so JavaScript callers never lose precision.

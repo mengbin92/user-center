@@ -41,6 +41,7 @@ const (
 )
 
 type User struct {
+	ActivationStatus   string // Transient CreateUser result.
 	ID                 int64
 	Username           string
 	UsernameNormalized string

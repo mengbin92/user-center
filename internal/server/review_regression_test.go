@@ -59,6 +59,26 @@ func TestRegressionFinishRun(t *testing.T) {
 	require.Empty(t, cursor, "must not advance if completion did not commit")
 }
 
+type reviewMail struct{ calls int }
+
+func (m *reviewMail) Send(ctx context.Context, to, subject, body string) error {
+	m.calls++
+	return failingMail{}.Send(ctx, to, subject, body)
+}
+
+func TestRegressionActivation(t *testing.T) {
+	h := regressionHarness(t)
+	m := &reviewMail{}
+	h.svc.Mail = m
+	r := h.management("POST", "/api/v1/admin/users", map[string]any{"username": "review_activation", "email": "review@example.invalid", "send_activation": true, "reason": "review"}, "", true)
+	require.Equal(t, 1, m.calls)
+	_, err := h.svc.Users.GetByUsername(t.Context(), nil, "review_activation")
+	require.NoError(t, err)
+	t.Logf("send failed, user persisted, HTTP %d", r.Code)
+	require.Equal(t, http.StatusOK, r.Code)
+	require.Equal(t, "failed", decode[map[string]any](t, r)["activation_status"])
+}
+
 type reviewUserRepo struct {
 	biz.UserRepo
 	actorID    int64

@@ -35,6 +35,7 @@ import {
 } from '../../components/table'
 import { api } from '../../lib/api'
 import { passwordValidationError } from '../../lib/password'
+import { useToast } from '../../components/toast'
 import { useAuth } from '../../lib/auth'
 import { formatDateTime } from '../../lib/format'
 import { useApiMutation } from '../../lib/mutations'
@@ -54,6 +55,7 @@ const EXPORT_FIELDS: Array<{ key: string; label: string; hint?: string }> = [
 ]
 
 export function AdminUsersPage() {
+  const toast = useToast()
   const navigate = useNavigate()
   const { can, authorization } = useAuth()
   const rolesQuery = useAllRoles()
@@ -129,13 +131,18 @@ export function AdminUsersPage() {
         expected_policy_revision: authorization?.policy_revision,
         reason: createReason.trim(),
       }),
-    successMessage: '用户已创建',
+
     invalidate: [
       ['admin', 'users'],
       ['admin', 'overview'],
     ],
     refreshAuth: false,
     onSuccess: (user) => {
+      if (user.activation_status === 'failed') {
+        toast.warning('用户已创建，激活邮件发送失败', '请检查发信配置后，在用户详情中发起密码重置。无需重复创建账号。')
+      } else {
+        toast.success(user.activation_status === 'sent' ? '用户已创建，激活邮件已提交' : '用户已创建')
+      }
       setCreateOpen(false)
       resetCreateForm()
       if (user.id) navigate(`/admin/users/${user.id}`)
