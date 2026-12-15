@@ -35,3 +35,4 @@ configs/config.local.yaml
 .idea/
 .vscode/
 .workbuddy/
+.ai/
