@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mengbin92/user-center/pkg/jsonx"
 	"github.com/mengbin92/user-center/platform/tenant"
 )
 
@@ -287,11 +286,7 @@ func (uc *OrganizationUsecase) AcceptInvitation(ctx context.Context, actor Actor
 		if err := uc.auditIn(ctx, tx, actor, invitation.OrganizationID, "organization.invitation.accept", itoa(invitation.ID), "self-service invitation acceptance"); err != nil {
 			return err
 		}
-		payload, _ := jsonx.Marshal(map[string]any{
-			"organization_id": invitation.OrganizationID, "user_id": actor.User.ID,
-			"role_code": OrgRoleCode(invitation.Role), "revision": member.Revision,
-		})
-		return uc.emit(ctx, tx, "organization", invitation.OrganizationID, member.Revision, "organization.member.added", string(payload))
+		return uc.memberAdded(ctx, tx, member)
 	})
 	if err != nil {
 		return nil, err

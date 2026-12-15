@@ -31,6 +31,22 @@ func TestRegressionMemberEventVersions(t *testing.T) {
 	require.Greater(t, versions[1], versions[0], "if the organization is the version key")
 }
 
+func TestRegressionSCIMEvents(t *testing.T) {
+	h := regressionHarness(t)
+	id := orgByCode(t, h, "review-scim")
+	token, _ := scimToken(t, h, id, "review-source")
+	u := scimCreateUser(t, h, token, "review_scim", "review_scim@example.invalid", "review-object")
+	r := h.do("DELETE", "/scim/v2/Users/"+u["id"].(string), nil, token, false)
+	require.Equal(t, 204, r.Code)
+	var status string
+	require.NoError(t, h.d.DB().Table("organization_members").Select("status").Where("organization_id=? AND user_id=?", id, u["id"]).Row().Scan(&status))
+	require.Equal(t, biz.OrgMemberRemoved, status)
+	var kinds []string
+	require.NoError(t, h.d.DB().Table("event_outbox").Where("aggregate_type=? AND aggregate_id=? AND event_type LIKE ?", "organization", id, "organization.member.%").Pluck("event_type", &kinds).Error)
+	t.Logf("membership status=%s, member events=%d", status, len(kinds))
+	require.ElementsMatch(t, []string{"organization.member.added", "organization.member.removed"}, kinds)
+}
+
 func TestRegressionPreparedSchemaVisibility(t *testing.T) {
 	h := newHarnessFor(t, &conf.Data{
 		Database: &conf.Database{Driver: "sqlite", Source: "file:" + filepath.Join(t.TempDir(), "platform.db")},

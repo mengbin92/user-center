@@ -339,10 +339,14 @@ func (uc *SCIMUsecase) setUserActive(ctx context.Context, tx Tx, orgID, userID i
 		if member.Status == OrgMemberActive {
 			return nil
 		}
-		if _, err := uc.Organizations.RestoreMember(ctx, tx, orgID, userID, OrgRoleMember, nil, 0); err != nil {
+		restored, err := uc.Organizations.RestoreMember(ctx, tx, orgID, userID, OrgRoleMember, nil, 0)
+		if err != nil {
 			return ErrDependency
 		}
-		return syncOrgMembershipRole(ctx, uc.Services, tx, orgID, userID, OrgRoleMember, 0)
+		if err := syncOrgMembershipRole(ctx, uc.Services, tx, orgID, userID, OrgRoleMember, 0); err != nil {
+			return err
+		}
+		return uc.memberAdded(ctx, tx, restored)
 	}
 	if member.Status != OrgMemberActive {
 		return nil
@@ -359,7 +363,7 @@ func (uc *SCIMUsecase) setUserActive(ctx context.Context, tx Tx, orgID, userID i
 	if err := revokeOrgMemberAssignments(ctx, uc.Services, tx, orgID, userID, 0); err != nil {
 		return ErrDependency
 	}
-	return nil
+	return uc.memberRemoved(ctx, tx, orgID, userID, member.Revision+1)
 }
 
 func (uc *SCIMUsecase) localUser(ctx context.Context, tx Tx, orgID, userID int64) (*User, *OrganizationMember, *SCIMIdentity, error) {
@@ -493,11 +497,17 @@ func (uc *SCIMUsecase) CreateUser(ctx context.Context, orgID int64, in SCIMUserI
 			}); err != nil {
 				return ErrDependency
 			}
-			if _, err := uc.Organizations.AddMember(ctx, tx, &OrganizationMember{
+			added, err := uc.Organizations.AddMember(ctx, tx, &OrganizationMember{
 				OrganizationID: orgID, UserID: user.ID, Role: OrgRoleMember,
 				InvitedBy: 0, JoinedAt: now,
-			}); err != nil {
+			})
+			if err != nil {
 				return ErrDependency
+			}
+			if in.Active == nil || *in.Active {
+				if err := uc.memberAdded(ctx, tx, added); err != nil {
+					return err
+				}
 			}
 			if err := syncOrgMembershipRole(ctx, uc.Services, tx, orgID, user.ID, OrgRoleMember, 0); err != nil {
 				return ErrDependency

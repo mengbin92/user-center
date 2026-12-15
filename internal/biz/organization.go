@@ -425,9 +425,7 @@ func (uc *OrganizationUsecase) AddMember(ctx context.Context, actor ActorContext
 			if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.add", itoa(orgID), reason); err != nil {
 				return err
 			}
-			return orgEvent(ctx, uc.Services, tx, orgID, restored.Revision, "organization.member.added", map[string]any{
-				"organization_id": orgID, "user_id": user.ID, "role_code": OrgRoleCode(in.Role), "revision": restored.Revision,
-			})
+			return uc.memberAdded(ctx, tx, restored)
 		})
 		if err != nil {
 			return nil, err
@@ -451,9 +449,7 @@ func (uc *OrganizationUsecase) AddMember(ctx context.Context, actor ActorContext
 		if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.add", itoa(orgID), reason); err != nil {
 			return err
 		}
-		return orgEvent(ctx, uc.Services, tx, orgID, created.Revision, "organization.member.added", map[string]any{
-			"organization_id": orgID, "user_id": user.ID, "role_code": OrgRoleCode(in.Role), "revision": created.Revision,
-		})
+		return uc.memberAdded(ctx, tx, created)
 	})
 	if err != nil {
 		return nil, err
@@ -575,9 +571,7 @@ func (uc *OrganizationUsecase) RemoveMember(ctx context.Context, actor ActorCont
 		if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.remove", itoa(orgID), reason); err != nil {
 			return err
 		}
-		return orgEvent(ctx, uc.Services, tx, orgID, expected+1, "organization.member.removed", map[string]any{
-			"organization_id": orgID, "user_id": userID, "revision": expected + 1,
-		})
+		return uc.memberRemoved(ctx, tx, orgID, userID, expected+1)
 	})
 }
 
@@ -601,9 +595,7 @@ func (uc *OrganizationUsecase) Leave(ctx context.Context, actor ActorContext, or
 		if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.leave", itoa(orgID), "self-service leave"); err != nil {
 			return err
 		}
-		return orgEvent(ctx, uc.Services, tx, orgID, member.Revision+1, "organization.member.removed", map[string]any{
-			"organization_id": orgID, "user_id": actor.User.ID, "revision": member.Revision + 1,
-		})
+		return uc.memberRemoved(ctx, tx, orgID, actor.User.ID, member.Revision+1)
 	})
 }
 
@@ -785,4 +777,15 @@ func (uc *OrganizationUsecase) AdminArchive(ctx context.Context, actor ActorCont
 func (uc *OrganizationUsecase) OrgMemberRoleOf(ctx context.Context, actor ActorContext, orgID int64) (string, error) {
 	_, role, err := uc.orgAccess(ctx, actor, orgID)
 	return role, err
+}
+
+func (s *Services) memberAdded(ctx context.Context, tx Tx, m *OrganizationMember) error {
+	return orgEvent(ctx, s, tx, m.OrganizationID, m.Revision, "organization.member.added", map[string]any{
+		"organization_id": m.OrganizationID, "user_id": m.UserID, "role_code": OrgRoleCode(m.Role), "revision": m.Revision,
+	})
+}
+func (s *Services) memberRemoved(ctx context.Context, tx Tx, orgID, userID int64, rev uint64) error {
+	return orgEvent(ctx, s, tx, orgID, rev, "organization.member.removed", map[string]any{
+		"organization_id": orgID, "user_id": userID, "revision": rev,
+	})
 }
