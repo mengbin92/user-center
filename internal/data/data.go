@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mattn/go-sqlite3"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
@@ -43,6 +45,13 @@ type Data struct {
 	attached   map[string]bool
 	tenants    map[int64]*gorm.DB
 	tenantsMu  sync.Mutex
+}
+
+func init() {
+	// SQLite LOWER() is ASCII-only. Mirror the SCIM protocol's Unicode equality.
+	sql.Register("uc_sqlite", &sqlite3.SQLiteDriver{ConnectHook: func(c *sqlite3.SQLiteConn) error {
+		return c.RegisterFunc("uc_equal_fold", strings.EqualFold, true)
+	}})
 }
 
 func NewData(dataConf *conf.Data, sec *conf.Security, log *zap.Logger) (*Data, func(), error) {
@@ -90,7 +99,7 @@ func NewData(dataConf *conf.Data, sec *conf.Security, log *zap.Logger) (*Data, f
 				}
 			}
 		}
-		dial = sqlite.Open(source)
+		dial = sqlite.Dialector{DriverName: "uc_sqlite", DSN: source}
 	default:
 		source := "usercenter:usercenter@tcp(127.0.0.1:3306)/usercenter?parseTime=true&loc=UTC&charset=utf8mb4"
 		if dataConf != nil && dataConf.Database != nil && dataConf.Database.Source != "" {

@@ -100,6 +100,11 @@ type SCIMGroupMemberChange struct {
 	Remove  bool
 }
 
+type SCIMPredicate struct{ Attribute, Value string }
+type SCIMPage struct {
+	Offset, Limit int
+	Filters       []SCIMPredicate
+}
 type SCIMRepo interface {
 	CreateToken(context.Context, Tx, *SCIMToken) (*SCIMToken, error)
 	GetToken(context.Context, Tx, int64) (*SCIMToken, error)
@@ -110,13 +115,13 @@ type SCIMRepo interface {
 
 	GetIdentityByExternal(context.Context, Tx, int64, string, string) (*SCIMIdentity, error)
 	GetIdentityByLocal(context.Context, Tx, int64, string, int64) (*SCIMIdentity, error)
-	ListIdentities(context.Context, Tx, int64, string) ([]*SCIMIdentity, error)
+	ListUsers(context.Context, int64, SCIMPage) ([]*SCIMUser, int, error)
 	UpsertIdentity(context.Context, Tx, *SCIMIdentity) (*SCIMIdentity, error)
 	DeleteIdentity(context.Context, Tx, int64, string, int64) error
 
 	CreateGroup(context.Context, Tx, *SCIMGroup) (*SCIMGroup, error)
 	GetGroup(context.Context, Tx, int64, int64) (*SCIMGroup, error)
-	ListGroups(context.Context, Tx, int64) ([]*SCIMGroup, error)
+	ListGroups(context.Context, int64, SCIMPage) ([]*SCIMGroup, int, error)
 	UpdateGroup(context.Context, Tx, *SCIMGroup, uint64) (*SCIMGroup, error)
 	DeleteGroup(context.Context, Tx, int64, int64, uint64) error
 	SetGroupMembers(context.Context, Tx, int64, []int64) error
@@ -402,23 +407,12 @@ func (uc *SCIMUsecase) userView(ctx context.Context, tx Tx, orgID, userID int64)
 	}, nil
 }
 
-func (uc *SCIMUsecase) ListUsers(ctx context.Context, orgID int64) ([]*SCIMUser, error) {
-	identities, err := uc.SCIM.ListIdentities(ctx, nil, orgID, SCIMKindUser)
+func (uc *SCIMUsecase) ListUsers(ctx context.Context, orgID int64, page SCIMPage) ([]*SCIMUser, int, error) {
+	items, total, err := uc.SCIM.ListUsers(ctx, orgID, page)
 	if err != nil {
-		return nil, ErrDependency
+		return nil, 0, ErrDependency
 	}
-	out := make([]*SCIMUser, 0, len(identities))
-	for _, identity := range identities {
-		view, err := uc.userView(ctx, nil, orgID, identity.LocalID)
-		if errors.Is(err, ErrResourceNotFound) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, view)
-	}
-	return out, nil
+	return items, total, nil
 }
 
 func (uc *SCIMUsecase) GetUser(ctx context.Context, orgID, id int64) (*SCIMUser, error) {
@@ -664,25 +658,12 @@ func (uc *SCIMUsecase) groupView(ctx context.Context, tx Tx, orgID, id int64) (*
 	return group, nil
 }
 
-func (uc *SCIMUsecase) ListGroups(ctx context.Context, orgID int64) ([]*SCIMGroup, error) {
-	groups, err := uc.SCIM.ListGroups(ctx, nil, orgID)
+func (uc *SCIMUsecase) ListGroups(ctx context.Context, orgID int64, page SCIMPage) ([]*SCIMGroup, int, error) {
+	items, total, err := uc.SCIM.ListGroups(ctx, orgID, page)
 	if err != nil {
-		return nil, ErrDependency
+		return nil, 0, ErrDependency
 	}
-	for _, g := range groups {
-		members, err := uc.SCIM.GroupMembers(ctx, nil, g.ID)
-		if err != nil {
-			return nil, ErrDependency
-		}
-		g.MemberIDs = members
-		identity, err := uc.SCIM.GetIdentityByLocal(ctx, nil, orgID, SCIMKindGroup, g.ID)
-		if err == nil {
-			g.ExternalID = identity.ExternalID
-		} else if !IsNotFound(err) {
-			return nil, ErrDependency
-		}
-	}
-	return groups, nil
+	return items, total, nil
 }
 
 func (uc *SCIMUsecase) GetGroup(ctx context.Context, orgID, id int64) (*SCIMGroup, error) {

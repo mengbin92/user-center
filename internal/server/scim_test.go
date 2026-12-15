@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -374,4 +375,31 @@ func TestSCIMCollectionRoutesAndProjection(t *testing.T) {
 	result := decode[map[string]any](t, projected)
 	require.NotContains(t, result, "emails")
 	require.Equal(t, created["id"], result["id"])
+}
+
+func TestSCIMListWindow(t *testing.T) { exerciseSCIMListWindow(t, newHarness(t)) }
+
+func TestMySQLSCIMListWindow(t *testing.T) { exerciseSCIMListWindow(t, newMySQLHarness(t)) }
+
+func exerciseSCIMListWindow(t *testing.T, h *harness) {
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	code := "page" + strings.ReplaceAll(h.svc.IDs.NewID(), "-", "")[:10]
+	org := orgByCode(t, h, code)
+	token, _ := scimToken(t, h, org, code)
+	for _, name := range []string{"first", "second"} {
+		scimCreateUser(t, h, token, code+name, code+name+"@example.invalid", "É"+name)
+	}
+	list := func(q string) map[string]any {
+		r := h.do("GET", "/scim/v2/Users?"+q, nil, token, false)
+		require.Equal(t, 200, r.Code)
+		return decode[map[string]any](t, r)
+	}
+	page := list("startIndex=2&count=1")
+	require.EqualValues(t, 2, page["totalResults"])
+	require.Len(t, page["Resources"], 1)
+	require.Equal(t, "Ésecond", page["Resources"].([]any)[0].(map[string]any)["externalId"])
+	f := list("count=0&filter=" + url.QueryEscape("externalId eq \"éFIRST\""))
+	require.EqualValues(t, 1, f["totalResults"])
+	require.Empty(t, f["Resources"])
+	require.EqualValues(t, 0, list("filter=" + url.QueryEscape("externalId eq \"eFIRST\""))["totalResults"])
 }

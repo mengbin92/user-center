@@ -89,7 +89,7 @@ func (s *SCIMService) scimListUsers(w http.ResponseWriter, r *http.Request, orgI
 		scimFail(w, err)
 		return
 	}
-	userMatch, _, err := scimFilter(r.URL.Query().Get("filter"), "User")
+	filters, err := scimFilter(r.URL.Query().Get("filter"), "User")
 	if err != nil {
 		scimError(w, http.StatusBadRequest, "invalidFilter", err.Error())
 		return
@@ -98,22 +98,16 @@ func (s *SCIMService) scimListUsers(w http.ResponseWriter, r *http.Request, orgI
 		scimError(w, http.StatusBadRequest, "invalidFilter", "sortBy / sortOrder 暂不支持")
 		return
 	}
-	items, err := s.uc.ListUsers(r.Context(), orgID)
+	items, total, err := s.uc.ListUsers(r.Context(), orgID, biz.SCIMPage{Offset: start - 1, Limit: count, Filters: filters})
 	if err != nil {
 		scimFail(w, err)
 		return
 	}
-	filtered := make([]*biz.SCIMUser, 0, len(items))
-	for _, u := range items {
-		if userMatch(u) {
-			filtered = append(filtered, u)
-		}
-	}
 	resources := make([]any, 0)
-	for _, u := range scimPage(filtered, start, count) {
+	for _, u := range items {
 		resources = append(resources, scimProjectUser(scimUserResource(u, baseURL), r))
 	}
-	scimWriteJSON(w, http.StatusOK, scimListResponse(resources, len(filtered), start), "")
+	scimWriteJSON(w, http.StatusOK, scimListResponse(resources, total, start), "")
 }
 
 func (s *SCIMService) scimCreateUser(w http.ResponseWriter, r *http.Request, orgID int64, baseURL string) {
@@ -419,7 +413,7 @@ func (s *SCIMService) scimListGroups(w http.ResponseWriter, r *http.Request, org
 		scimFail(w, err)
 		return
 	}
-	_, groupMatch, err := scimFilter(r.URL.Query().Get("filter"), "Group")
+	filters, err := scimFilter(r.URL.Query().Get("filter"), "Group")
 	if err != nil {
 		scimError(w, http.StatusBadRequest, "invalidFilter", err.Error())
 		return
@@ -428,22 +422,16 @@ func (s *SCIMService) scimListGroups(w http.ResponseWriter, r *http.Request, org
 		scimError(w, http.StatusBadRequest, "invalidFilter", "sortBy / sortOrder 暂不支持")
 		return
 	}
-	items, err := s.uc.ListGroups(r.Context(), orgID)
+	items, total, err := s.uc.ListGroups(r.Context(), orgID, biz.SCIMPage{Offset: start - 1, Limit: count, Filters: filters})
 	if err != nil {
 		scimFail(w, err)
 		return
 	}
-	filtered := make([]*biz.SCIMGroup, 0, len(items))
-	for _, g := range items {
-		if groupMatch(g) {
-			filtered = append(filtered, g)
-		}
-	}
 	resources := make([]any, 0)
-	for _, g := range scimPage(filtered, start, count) {
+	for _, g := range items {
 		resources = append(resources, scimProjectGroup(scimGroupResource(g, baseURL), r))
 	}
-	scimWriteJSON(w, http.StatusOK, scimListResponse(resources, len(filtered), start), "")
+	scimWriteJSON(w, http.StatusOK, scimListResponse(resources, total, start), "")
 }
 
 func (s *SCIMService) scimCreateGroup(w http.ResponseWriter, r *http.Request, orgID int64, baseURL string) {
