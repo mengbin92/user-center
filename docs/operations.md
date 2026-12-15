@@ -240,6 +240,15 @@ Webhook 工作线程随主服务启动，每 15 秒拉取一次；`X-UserCenter-
 
 ## 7. 备份与恢复
 
+开启租户独立 schema 后，使用下列命令代替单独的平台库备份。先冻结租户增删与 DDL，保证所有库均为同一 MySQL 实例上的 InnoDB。使用具备备份权限的账号并通过安全环境提供连接配置。执行机需有 Bash、mysql、mysqldump 与 shasum。
+
+    scripts/dr/tenant-schemas.sh list
+    scripts/dr/tenant-schemas.sh backup <备份目录>
+
+只使用成功发布的 snapshot-* 目录。在该目录内执行 shasum -a 256 -c SHA256SUMS，核对 databases 清单，再将 all.sql 导入独立恢复实例，检查组织、成员、授权、审计和事件。枚举失败、清单改变、缺库或写盘失败均不能当作成功。失败留下的 .partial.* 仅用于诊断，含敏感数据，按备份权限保护和清理。制品卷另行备份。
+
+以下单库命令仅适用于关闭隔离的部署。
+
 ```bash
 # 数据库：--single-transaction 依赖 InnoDB（本项目全部表），不需要锁写
 mysqldump --single-transaction --routines --triggers --events \
