@@ -323,17 +323,7 @@ func (s *MeService) GetAuthorization(ctx context.Context, _ *usercv1.GetAuthoriz
 	out := &usercv1.AuthorizationReply{
 		MenuKeys: menus, PolicyRevision: rev(policy), UserRevision: rev(userRev),
 	}
-	seen := map[string]bool{}
-	for _, g := range grants {
-		key := g.Operation + "|" + g.Effect
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out.Permissions = append(out.Permissions, &usercv1.PermissionSummary{
-			Operation: g.Operation, Effect: g.Effect, Scope: g.Scope,
-		})
-	}
+	out.Permissions = permissionSummaries(grants)
 	return out, nil
 }
 

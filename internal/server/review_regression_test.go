@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/mengbin92/user-center/domain/authorization"
 	"github.com/mengbin92/user-center/internal/biz"
 	"github.com/mengbin92/user-center/internal/conf"
 )
@@ -183,6 +184,46 @@ func TestIntegrationBatchRetainsOrderAndDuplicates(t *testing.T) {
 	require.Empty(t, users[0].Email)
 	_, err = uc.BatchGetUsers(t.Context(), make([]int64, 101))
 	require.Error(t, err)
+}
+
+func TestRegressionScopeSummary(t *testing.T) {
+	h := newHarness(t)
+	actor := iamFixtureUser(t, h, "review_reader")
+	scopes := []authorization.Scope{{UserIDs: []int64{21}}, {UserIDs: []int64{31}}}
+	ids := []int64{}
+	for i, scope := range scopes {
+		role := iamFixtureRole(t, h, fmt.Sprintf("review_scope%d", i), biz.Grant{Operation: "identity.user.read", Effect: authorization.Allow, Scope: scope})
+		iamFixtureAssign(t, h, actor.ID, role.ID, authorization.Scope{All: true})
+		ids = append(ids, role.ID)
+	}
+	require.Equal(t, http.StatusOK, h.login(actor.Username, "FixturePass-123").Code)
+	sessions, err := h.svc.Sessions.ListByUser(t.Context(), nil, actor.ID)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	active, err := h.svc.Sessions.ListActiveRoleIDs(t.Context(), nil, sessions[0].ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, ids, active)
+	grants, _, err := h.svc.EffectivePermissions(t.Context(), actor.ID, active)
+	require.NoError(t, err)
+	var want, got []string
+	for _, g := range grants {
+		if g.Operation == "identity.user.read" {
+			want = append(want, g.Scope)
+		}
+	}
+	require.Len(t, want, 2)
+	r := h.do("GET", "/api/v1/me/authorization", nil, "", false)
+	require.Equal(t, 200, r.Code)
+	body := decode[struct {
+		Permissions []struct{ Operation, Scope string }
+	}](t, r)
+	for _, p := range body.Permissions {
+		if p.Operation == "identity.user.read" {
+			got = append(got, p.Scope)
+		}
+	}
+	t.Logf("scopes in biz=%d HTTP=%d", len(want), len(got))
+	require.ElementsMatch(t, want, got)
 }
 
 func TestRegressionMemberEventVersions(t *testing.T) {
