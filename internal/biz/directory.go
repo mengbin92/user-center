@@ -432,6 +432,9 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 		return run, nil
 	}
 
+	if snapshot.Cursor != "" {
+		cursorAfter = snapshot.Cursor
+	}
 	seen := map[string]bool{}
 	for _, record := range snapshot.Records {
 		mapped := directoryExternalID(source.ID, record.ExternalID)
@@ -460,7 +463,6 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 	}
 
 	if source.Config.Deletion == "keep" {
-		cursorAfter = snapshot.Cursor
 		return run, nil
 	}
 	// Reconcile explicit deletions and absence from a complete snapshot.
@@ -517,7 +519,6 @@ func (uc *DirectoryUsecase) syncOnce(ctx context.Context, sourceID int64, mode s
 		run.addOutcome(SyncOutcome{ExternalID: mapped, Action: "deprovisioned"})
 	}
 
-	cursorAfter = snapshot.Cursor
 	return run, nil
 }
 

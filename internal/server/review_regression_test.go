@@ -19,6 +19,28 @@ func regressionHarness(t *testing.T) *harness {
 	return h
 }
 
+func TestRegressionCursor(t *testing.T) {
+	h := regressionHarness(t)
+	feed, state := newDirectoryFeed(t)
+	src := createDirectorySource(t, h, orgByCode(t, h, "review-feed"), directoryConfigJSON(t, feed.URL, nil))
+	id := src["id"].(string)
+	trigger := func(mode string) map[string]any {
+		r := h.do("POST", "/api/v1/admin/directory-sources/"+id+":sync", map[string]any{"mode": mode, "reason": "review"}, "", true)
+		require.Equal(t, 200, r.Code)
+		run := decode[map[string]any](t, r)
+		require.Equal(t, "succeeded", run["status"])
+		return run
+	}
+	require.Equal(t, "c0", trigger("full")["cursor_after"])
+	state.set(map[string]any{"users": []any{}, "full": true})
+	require.Equal(t, "c0", trigger("delta")["cursor_after"])
+	got := trigger("full")
+	require.Equal(t, "c0", got["cursor_before"])
+	next := trigger("delta")
+	t.Logf("full after=%q, next delta before=%q", got["cursor_after"], next["cursor_before"])
+	require.Equal(t, "c0", next["cursor_before"])
+}
+
 func TestRegressionMemberEventVersions(t *testing.T) {
 	h := regressionHarness(t)
 	id := orgByCode(t, h, "review-rev")
