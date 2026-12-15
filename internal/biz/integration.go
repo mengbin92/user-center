@@ -98,16 +98,15 @@ func (uc *IntegrationUsecase) BatchGetUsers(ctx context.Context, userIDs []int64
 	if len(userIDs) > 100 {
 		return nil, Validation("单次最多查询 100 个用户")
 	}
+	byID, err := uc.Users.GetMany(ctx, userIDs)
+	if err != nil {
+		return nil, ErrDependency
+	}
 	out := make([]*User, 0, len(userIDs))
 	for _, id := range userIDs {
-		u, err := uc.Users.Get(ctx, nil, id)
-		if IsNotFound(err) {
-			continue
+		if user := byID[id]; user != nil {
+			out = append(out, uc.minimalUser(user))
 		}
-		if err != nil {
-			return nil, ErrDependency
-		}
-		out = append(out, uc.minimalUser(u))
 	}
 	return out, nil
 }

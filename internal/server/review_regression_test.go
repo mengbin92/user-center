@@ -85,6 +85,20 @@ func TestRegressionDeliveryLease(t *testing.T) {
 	require.Empty(t, after)
 }
 
+func TestIntegrationBatchRetainsOrderAndDuplicates(t *testing.T) {
+	h := newHarness(t)
+	a := fixtureUserWithEmail(t, h, "lookup_a", "lookup-a@example.invalid")
+	b := fixtureUserWithEmail(t, h, "lookup_b", "lookup-b@example.invalid")
+	uc := biz.NewIntegrationUsecase(h.svc)
+	users, err := uc.BatchGetUsers(t.Context(), []int64{b.ID, 99999999, a.ID, b.ID})
+	require.NoError(t, err)
+	require.Len(t, users, 3)
+	require.Equal(t, []int64{b.ID, a.ID, b.ID}, []int64{users[0].ID, users[1].ID, users[2].ID})
+	require.Empty(t, users[0].Email)
+	_, err = uc.BatchGetUsers(t.Context(), make([]int64, 101))
+	require.Error(t, err)
+}
+
 func TestRegressionMemberEventVersions(t *testing.T) {
 	h := regressionHarness(t)
 	id := orgByCode(t, h, "review-rev")
