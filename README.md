@@ -210,7 +210,7 @@ cp .env.example .env   # 设置 MYSQL_PASSWORD / SESSION_SECRET / CSRF_SECRET / 
 docker compose up -d --build
 ```
 
-镜像同时包含 `user-center`、`migrate`、`admin-rescue` 与已构建的 SPA。`migrate` 以一次性任务运行，成功后主服务才启动。HTTPS、安全响应头与 Cookie `Secure` 由反向代理和 `COOKIE_SECURE=true` 共同保证。详见 [docs/operations.md](docs/operations.md)。
+镜像包含服务、已构建的 SPA 及迁移、租户建库、租户搬迁、清理、导入和管理员救援命令。`migrate` 以一次性任务运行，成功后主服务才启动。HTTPS、安全响应头与 Cookie `Secure` 由反向代理和 `COOKIE_SECURE=true` 共同保证。详见 [docs/operations.md](docs/operations.md)。
 
 部署完成后建议跑一次全链路冒烟（失败会自动写快照，不会残留临时目录）：
 

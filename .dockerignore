@@ -1,4 +1,6 @@
 .git
+.ai
+.workbuddy
 bin
 data
 artifacts
