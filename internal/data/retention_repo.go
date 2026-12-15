@@ -64,10 +64,10 @@ func (r *retentionRepo) PurgeExternalIdentities(ctx context.Context, tx biz.Tx, 
 
 func (r *retentionRepo) PurgeSessions(ctx context.Context, tx biz.Tx, userID int64) error {
 	db := r.d.dbOr(tx).WithContext(ctx)
-	if err := db.Where("user_id = ?", userID).Delete(&sessionPO{}).Error; err != nil {
+	if err := db.Where("session_id IN (?)", db.Model(&sessionPO{}).Select("id").Where("user_id=?", userID)).Delete(&sessionRolePO{}).Error; err != nil {
 		return err
 	}
-	return db.Where("session_id NOT IN (SELECT id FROM iam_sessions)").Delete(&sessionRolePO{}).Error
+	return db.Where("user_id = ?", userID).Delete(&sessionPO{}).Error
 }
 
 func (r *retentionRepo) PurgeMFA(ctx context.Context, tx biz.Tx, userID int64) error {

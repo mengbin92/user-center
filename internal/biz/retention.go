@@ -87,15 +87,18 @@ func (uc *RetentionUsecase) systemAudit(ctx context.Context, tx Tx, action strin
 
 func (uc *RetentionUsecase) Run(ctx context.Context, in RetentionOptions) (*RetentionReport, error) {
 	days := in.RetentionDays
-	if days <= 0 {
+	if days == 0 {
 		days = DefaultRetentionDays
 	}
-	if days > int(time.Duration(math.MaxInt64)/(24*time.Hour)) {
+	if days < 0 || days > int(time.Duration(math.MaxInt64)/(24*time.Hour)) {
 		return nil, Validation("retention-days 超出支持范围")
 	}
 	limit := in.Limit
-	if limit <= 0 || limit > 1000 {
+	if limit == 0 {
 		limit = 100
+	}
+	if limit < 1 || limit > 1000 {
+		return nil, Validation("limit 必须为 1-1000")
 	}
 	now := uc.Clock.Now().UTC()
 	cutoff := now.Add(-time.Duration(days) * (24 * time.Hour))
