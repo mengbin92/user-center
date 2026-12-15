@@ -453,7 +453,7 @@ func (r *iamRepo) CreateAssignment(ctx context.Context, tx biz.Tx, a *biz.Assign
 	}
 	p := &assignmentPO{
 		UserID: a.UserID, RoleID: a.RoleID, Boundary: string(scope),
-		StartsAt: a.StartsAt, ExpiresAt: a.ExpiresAt, Status: "active",
+		StartsAt: a.StartsAt.UTC(), ExpiresAt: utcExpiry(a.ExpiresAt), Status: "active",
 		Origin: a.Origin, Revision: 1, AssignedBy: a.AssignedBy, CreatedAt: a.CreatedAt,
 		ContextType: authorization.ContextTypePlatform, ContextID: 0,
 	}
@@ -937,4 +937,20 @@ func (r *iamRepo) RevokeDelegation(ctx context.Context, tx biz.Tx, id int64, exp
 		return biz.ConflictRevision(expected)
 	}
 	return nil
+}
+
+func (r *iamRepo) CountAssignedUsers(ctx context.Context, roles []int64, now time.Time) (int64, error) {
+	var n int64
+	err := r.d.db.WithContext(ctx).Model(&assignmentPO{}).Distinct("user_id").
+		Where("context_type = ? AND context_id = 0 AND role_id IN ?", authorization.ContextTypePlatform, roles).
+		Where("status = ? AND starts_at <= ? AND (expires_at IS NULL OR expires_at > ?)", "active", now, now).Count(&n).Error
+	return n, err
+}
+
+func utcExpiry(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.UTC()
+	return &v
 }

@@ -1008,7 +1008,7 @@ export function AdminRoleDetailPage() {
                   <InfoGrid
                     items={[
                       {
-                        label: '影响用户数',
+                        label: '潜在影响用户数',
                         value: preview.affected_user_count || '0',
                         mono: true,
                       },

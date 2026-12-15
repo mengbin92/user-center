@@ -332,6 +332,7 @@ GET  /oidc/userinfo                      Bearer access token
 |---|---|
 | POST /api/v1/admin/users | User.activation_status 仅在创建响应中有业务含义。sent 表示通道接受，failed 表示发送失败但用户已创建，not_requested 表示未要求发送。未设置初始密码时必须提供激活邮箱 |
 | POST /api/v1/admin/event-deliveries/{event_id}/subscribers/{subscriber_id}:retry | reason 和 expected_revision 必填。后者为列表 attempts 的十进制字符串。仅允许当前 retrying，状态或次数变化返回 409 DELIVERY_NOT_RETRYABLE |
+| POST /api/v1/admin/iam/roles/{id}:preview | affected_user_count 统计当前直接持有与经有效子角色继承的潜在影响人数，同一用户只计一次 |
 | GET /api/v1/me/authorization 与 GetSessionAuthorization | 相同操作和效果可以有多条 scope，只有三字段完全相同才去重 |
 | POST /api/v1/orgs | 隔离环境等待建库时返回 409 TENANT_SCHEMA_PENDING，原创建人保留同一 code 重试 |
 | 用户和审计导出 | 超过 100000 行返回参数错误。读取角色失败不能产生 ready 任务。下载期为 24 小时，清理后任务状态 expired |

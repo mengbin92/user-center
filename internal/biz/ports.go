@@ -198,6 +198,7 @@ type IAMRepo interface {
 	ListAssignmentsForRole(context.Context, Tx, int64) ([]*Assignment, error)
 	ListRoleMembers(context.Context, Tx, int64) ([]RoleMember, error)
 	CountActiveAssignmentsForRole(context.Context, Tx, int64) (int64, error)
+	CountAssignedUsers(context.Context, []int64, time.Time) (int64, error)
 	ListAllRolesWithGrants(context.Context, Tx) ([]*Role, error)
 	ListAssignments(context.Context, Tx, AssignmentFilter) ([]*AssignmentItem, int64, error)
 	// ListConstraints is context-scoped on purpose. A "return everything" default

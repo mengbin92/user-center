@@ -844,7 +844,36 @@ func (uc *IAMUsecase) PreviewRoleChange(ctx context.Context, actor ActorContext,
 	if len(out.Added) > 0 {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("将新增 %d 个权限", len(out.Added)))
 	}
-	out.AffectedUserCount, _ = uc.IAM.CountActiveAssignmentsForRole(ctx, nil, id)
+	for _, old := range role.Grants {
+		for _, next := range grants {
+			if next.Operation == old.Operation && (old.Effect != next.Effect || scopeLabel(old.Scope) != scopeLabel(next.Scope)) {
+				out.Warnings = append(out.Warnings, old.Operation+" 的效果或适用范围将变更")
+			}
+		}
+	}
+	// Reverse the inheritance graph and count each potentially affected user once.
+	children := make(map[int64][]int64)
+	for _, r := range allRoles {
+		if r.Status == RoleStatusActive {
+			for _, parent := range r.Inherits {
+				children[parent] = append(children[parent], r.ID)
+			}
+		}
+	}
+	affected := []int64{id}
+	seen := map[int64]bool{id: true}
+	for i := 0; i < len(affected); i++ {
+		for _, child := range children[affected[i]] {
+			if !seen[child] {
+				affected = append(affected, child)
+				seen[child] = true
+			}
+		}
+	}
+	out.AffectedUserCount, err = uc.IAM.CountAssignedUsers(ctx, affected, uc.Clock.Now())
+	if err != nil {
+		return nil, ErrDependency
+	}
 	return out, nil
 }
 

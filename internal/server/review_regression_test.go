@@ -254,6 +254,25 @@ func TestRegressionSCIMEvents(t *testing.T) {
 	require.ElementsMatch(t, []string{"organization.member.added", "organization.member.removed"}, kinds)
 }
 
+func TestRegressionRolePreview(t *testing.T) {
+	h := regressionHarness(t)
+	user := iamFixtureUser(t, h, "review_child_user")
+	parent := iamFixtureRole(t, h, "review_parent", biz.Grant{Operation: "identity.user.read", Effect: authorization.Allow, Scope: authorization.Scope{All: true}})
+	child := iamFixtureRole(t, h, "review_child")
+	_, err := h.svc.IAM.PutRoleInheritance(t.Context(), nil, child.ID, []int64{parent.ID}, child.Revision)
+	require.NoError(t, err)
+	iamFixtureAssign(t, h, user.ID, child.ID, authorization.Scope{All: true})
+	grants, _, err := h.svc.EffectivePermissions(t.Context(), user.ID, []int64{child.ID})
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	r := h.do("POST", fmt.Sprintf("/api/v1/admin/iam/roles/%d:preview", parent.ID), map[string]any{"grants": []any{}, "inherits": []any{}}, "", true)
+	require.Equal(t, 200, r.Code)
+	body := decode[map[string]any](t, r)
+	require.Contains(t, body["permission_diff_removed"], "identity.user.read")
+	t.Logf("inherited users=1 reported=%v", body["affected_user_count"])
+	require.Equal(t, "1", fmt.Sprint(body["affected_user_count"]))
+}
+
 func TestRegressionPreparedSchemaVisibility(t *testing.T) {
 	h := newHarnessFor(t, &conf.Data{
 		Database: &conf.Database{Driver: "sqlite", Source: "file:" + filepath.Join(t.TempDir(), "platform.db")},
