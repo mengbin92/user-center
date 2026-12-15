@@ -158,6 +158,9 @@ func TestOrgEventsRollbackAndEventIDDedupe(t *testing.T) {
 		AggregateID: parseID(t, orgID), EventType: "organization.member.added",
 		SchemaVersion: 1, Payload: `{}`, OccurredAt: time.Now().UTC(),
 	}))
+	var revision int64
+	require.NoError(t, h.d.DB().Table("organizations").Select("event_revision").Where("id=?", orgID).Row().Scan(&revision))
+	require.EqualValues(t, 2, revision, "only creation and the committed unique event consume versions")
 }
 
 func TestUpdateUsernameDuplicateAndRevisionConflict(t *testing.T) {

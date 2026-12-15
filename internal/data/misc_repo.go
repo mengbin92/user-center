@@ -194,6 +194,24 @@ type outboxRepo struct{ d *Data }
 func NewOutboxRepo(d *Data) biz.OutboxRepo { return &outboxRepo{d: d} }
 
 func (r *outboxRepo) Append(ctx context.Context, tx biz.Tx, e *biz.Event) error {
+	// Child objects have independent revisions. Serialize the envelope sequence
+	// on the organization row without invalidating the UI's edit revision.
+	db := r.d.dbOr(tx).WithContext(ctx)
+	if e.AggregateType == "organization" {
+		if tx == nil {
+			return r.d.InTx(ctx, func(ctx context.Context, tx biz.Tx) error { return r.Append(ctx, tx, e) })
+		}
+		res := db.Model(&organizationPO{}).Where("id = ?", e.AggregateID).UpdateColumn("event_revision", gorm.Expr("event_revision + 1"))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return biz.ErrResourceNotFound
+		}
+		if err := db.Model(&organizationPO{}).Select("event_revision").Where("id = ?", e.AggregateID).Row().Scan(&e.AggregateRevision); err != nil {
+			return err
+		}
+	}
 	p := &outboxEventPO{
 		EventID: e.EventID, AggregateType: e.AggregateType, AggregateID: e.AggregateID,
 		AggregateRevision: e.AggregateRevision, EventType: e.EventType,
@@ -202,7 +220,7 @@ func (r *outboxRepo) Append(ctx context.Context, tx biz.Tx, e *biz.Event) error 
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now().UTC()
 	}
-	return r.d.dbOr(tx).WithContext(ctx).Create(p).Error
+	return db.Create(p).Error
 }
 
 func (r *outboxRepo) PendingEventsForClient(ctx context.Context, tx biz.Tx, client *biz.IntegrationClient, limit int) ([]*biz.Event, error) {

@@ -228,7 +228,10 @@ func (d *Data) Redis() *redis.Client { return d.redis }
 // AutoMigrate is used by tests and development SQLite only. Production schema
 // changes go through versioned SQL migrations.
 func (d *Data) AutoMigrate() error {
-	return d.db.AutoMigrate(models()...)
+	if err := d.db.AutoMigrate(models()...); err != nil {
+		return err
+	}
+	return d.db.Exec("UPDATE organizations SET event_revision = COALESCE((SELECT MAX(aggregate_revision) FROM event_outbox WHERE aggregate_type = 'organization' AND aggregate_id = organizations.id),0) WHERE event_revision = 0").Error
 }
 
 func (d *Data) InTx(ctx context.Context, fn func(context.Context, biz.Tx) error) error {

@@ -477,15 +477,16 @@ type oidcRefreshPO struct {
 func (oidcRefreshPO) TableName() string { return "oidc_refresh_tokens" }
 
 type organizationPO struct {
-	ID         int64      `gorm:"column:id;primaryKey;autoIncrement"`
-	Code       string     `gorm:"column:code;size:64;not null;uniqueIndex"`
-	Name       string     `gorm:"column:name;size:128;not null"`
-	Status     string     `gorm:"column:status;size:16;not null"`
-	Revision   uint64     `gorm:"column:revision;not null;default:1"`
-	CreatedBy  int64      `gorm:"column:created_by;not null;default:0"`
-	CreatedAt  time.Time  `gorm:"column:created_at;not null"`
-	UpdatedAt  time.Time  `gorm:"column:updated_at;not null"`
-	ArchivedAt *time.Time `gorm:"column:archived_at"`
+	EventRevision uint64     `gorm:"column:event_revision;not null;default:0"`
+	ID            int64      `gorm:"column:id;primaryKey;autoIncrement"`
+	Code          string     `gorm:"column:code;size:64;not null;uniqueIndex"`
+	Name          string     `gorm:"column:name;size:128;not null"`
+	Status        string     `gorm:"column:status;size:16;not null"`
+	Revision      uint64     `gorm:"column:revision;not null;default:1"`
+	CreatedBy     int64      `gorm:"column:created_by;not null;default:0"`
+	CreatedAt     time.Time  `gorm:"column:created_at;not null"`
+	UpdatedAt     time.Time  `gorm:"column:updated_at;not null"`
+	ArchivedAt    *time.Time `gorm:"column:archived_at"`
 }
 
 func (organizationPO) TableName() string { return "organizations" }

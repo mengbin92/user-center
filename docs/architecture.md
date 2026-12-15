@@ -136,7 +136,7 @@ organization:{id}            → 单个组织的成员、部门、组织角色�
 
 ### 8.1 组织域事件（V2.4）
 
-组织写事务与 Outbox 同提交；载荷只含 ID、revision、角色码等最小字段，不含邮箱、昵称、用户名等个人数据。订阅方按 `event_type` 过滤（`event_subscriptions` 支持 `*` 或精确类型），并按 `aggregate_revision` 判断新旧，旧版本不得覆盖新状态。
+组织写事务与 Outbox 同提交；载荷只含 ID、revision、角色码等最小字段，不含邮箱、昵称、用户名等个人数据。订阅方按 `event_type` 过滤（`event_subscriptions` 支持 `*` 或精确类型），组织事件的 aggregate_revision 在组织行上独立递增，payload.revision 表示发生变化的子对象版本。按 event_id 去重。增量通知须逐项处理，迟到、跳号时核对权威状态，不能因已见更高版本而直接丢弃其他对象的变化。升级前的历史事件未改写。
 
 | event_type | 触发点 | 最小载荷字段 |
 |---|---|---|

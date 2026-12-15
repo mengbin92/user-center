@@ -19,6 +19,18 @@ func regressionHarness(t *testing.T) *harness {
 	return h
 }
 
+func TestRegressionMemberEventVersions(t *testing.T) {
+	h := regressionHarness(t)
+	id := orgByCode(t, h, "review-rev")
+	joinOrg(t, h, id, "review_first", "member")
+	joinOrg(t, h, id, "review_second", "member")
+	var versions []uint64
+	require.NoError(t, h.d.DB().Table("event_outbox").Where("aggregate_type=? AND aggregate_id=? AND event_type=?", "organization", id, "organization.member.added").Order("created_at ASC").Pluck("aggregate_revision", &versions).Error)
+	require.Len(t, versions, 2)
+	t.Logf("member events on one organization, revisions=%v", versions)
+	require.Greater(t, versions[1], versions[0], "if the organization is the version key")
+}
+
 func TestRegressionPreparedSchemaVisibility(t *testing.T) {
 	h := newHarnessFor(t, &conf.Data{
 		Database: &conf.Database{Driver: "sqlite", Source: "file:" + filepath.Join(t.TempDir(), "platform.db")},

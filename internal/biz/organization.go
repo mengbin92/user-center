@@ -231,7 +231,7 @@ func (uc *OrganizationUsecase) bootstrapTenant(ctx context.Context, actor ActorC
 		if err := uc.auditIn(ctx, tx, actor, org.ID, "organization.create", itoa(org.ID), "self-service organization creation"); err != nil {
 			return fmt.Errorf("audit: %w", err)
 		}
-		payload, _ := jsonx.Marshal(map[string]any{"organization_id": org.ID, "code": org.Code})
+		payload, _ := jsonx.Marshal(map[string]any{"organization_id": org.ID, "code": org.Code, "created_at": org.CreatedAt})
 		if err := uc.emit(ctx, tx, "organization", org.ID, created.Revision, "organization.created", string(payload)); err != nil {
 			return fmt.Errorf("emit: %w", err)
 		}
