@@ -3425,6 +3425,8 @@ export interface components {
             event_id?: string;
             subscriber_id?: string;
             reason?: string;
+            /** @description Decimal attempts value observed on the retrying delivery. */
+            expected_revision?: string;
         };
         "api.usercenter.v1.RevokeAssignmentRequest": {
             id?: string;

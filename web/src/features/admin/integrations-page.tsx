@@ -262,6 +262,7 @@ export function AdminIntegrationsPage() {
         {
           event_id: input.delivery.event_id,
           subscriber_id: input.delivery.subscriber_id,
+          expected_revision: String(input.delivery.attempts),
           reason: input.reason,
         },
       ),
@@ -557,7 +558,7 @@ export function AdminIntegrationsPage() {
                           {delivery.last_error || '—'}
                         </TD>
                         <TD className="text-right">
-                          {canRetryDeliveries ? (
+                          {canRetryDeliveries && delivery.status === 'retrying' ? (
                             <Button
                               size="xs"
                               variant="ghost"

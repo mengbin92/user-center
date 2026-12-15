@@ -5774,6 +5774,9 @@ components:
                     type: string
                 reason:
                     type: string
+                expected_revision:
+                    type: string
+                    description: Decimal attempts value observed on the retrying delivery.
         api.usercenter.v1.RevokeAssignmentRequest:
             type: object
             properties:

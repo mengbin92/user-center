@@ -258,7 +258,7 @@ func (uc *IntegrationAdminUsecase) RetryDelivery(ctx context.Context, actor Acto
 		return Validation("event_id 和 subscriber_id 不能为空")
 	}
 	return uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		if err := uc.Outbox.RetryDelivery(ctx, tx, eventID, subscriberID); err != nil {
+		if err := uc.Outbox.RetryDelivery(ctx, tx, eventID, subscriberID, actor.ExpectedTargetRevision); err != nil {
 			return err
 		}
 		return uc.audit(ctx, tx, actor, "integration.delivery.retry", eventID+"/"+subscriberID, "{}", "{}", "{}", reason, "success")

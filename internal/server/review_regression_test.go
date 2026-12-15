@@ -41,6 +41,34 @@ func TestRegressionCursor(t *testing.T) {
 	require.Equal(t, "c0", next["cursor_before"])
 }
 
+func TestRegressionDeliveryLease(t *testing.T) {
+	h := regressionHarness(t)
+	ctx := t.Context()
+	repo := h.svc.Outbox
+	client, err := h.svc.IntegrationClients.Create(ctx, nil, &biz.IntegrationClient{ClientID: "test-client", Code: "test-client", ServiceOwner: "test", Status: "active", AllowedMethods: []string{"GetUser"}, EventSubscriptions: []string{"test.event"}})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, repo.Append(ctx, nil, &biz.Event{EventID: "review-event", EventType: "test.event", AggregateType: "user", AggregateID: 1, Payload: "{}", OccurredAt: now}))
+	require.NoError(t, repo.EnsureDelivery(ctx, nil, "review-event", client.ClientID, now))
+	first, err := repo.DueDeliveries(ctx, nil, now, 1)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	before, err := repo.DueDeliveries(ctx, nil, now.Add(time.Second), 1)
+	require.NoError(t, err)
+	require.Empty(t, before)
+	retry := func(version string) int {
+		return h.do("POST", "/api/v1/admin/event-deliveries/review-event/subscribers/"+client.ClientID+":retry", map[string]any{"reason": "retry", "expected_revision": version}, "", true).Code
+	}
+	require.Equal(t, 409, retry("1"))
+	after, err := repo.DueDeliveries(ctx, nil, now.Add(2*time.Second), 1)
+	require.NoError(t, err)
+	require.NoError(t, repo.MarkRetry(ctx, first[0], now.Add(time.Hour), "fixture failure"))
+	require.Equal(t, 409, retry("2"))
+	require.Equal(t, 200, retry("1"))
+	require.Equal(t, 409, retry("1"))
+	require.Empty(t, after)
+}
+
 func TestRegressionMemberEventVersions(t *testing.T) {
 	h := regressionHarness(t)
 	id := orgByCode(t, h, "review-rev")

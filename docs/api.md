@@ -330,4 +330,5 @@ GET  /oidc/userinfo                      Bearer access token
 
 | 接口 | 契约 |
 |---|---|
+| POST /api/v1/admin/event-deliveries/{event_id}/subscribers/{subscriber_id}:retry | reason 和 expected_revision 必填。后者为列表 attempts 的十进制字符串。仅允许当前 retrying，状态或次数变化返回 409 DELIVERY_NOT_RETRYABLE |
 | POST /api/v1/orgs | 隔离环境等待建库时返回 409 TENANT_SCHEMA_PENDING，原创建人保留同一 code 重试 |

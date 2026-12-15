@@ -117,4 +117,6 @@ message RetryEventDeliveryRequest {
   string event_id = 1;
   string subscriber_id = 2;
   string reason = 3;
+  // Decimal attempts value observed on the retrying delivery.
+  string expected_revision = 4;
 }

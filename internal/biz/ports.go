@@ -292,7 +292,7 @@ type OutboxRepo interface {
 	EnsureDelivery(context.Context, Tx, string, string, time.Time) error
 	DueDeliveries(context.Context, Tx, time.Time, int) ([]*Delivery, error)
 	ListDeliveries(context.Context, Tx, string, int, int) ([]*Delivery, int64, error)
-	RetryDelivery(context.Context, Tx, string, string) error
+	RetryDelivery(context.Context, Tx, string, string, uint64) error
 	MarkDelivered(context.Context, *Delivery, time.Time) error
 	MarkRetry(context.Context, *Delivery, time.Time, string) error
 }

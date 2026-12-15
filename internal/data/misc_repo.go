@@ -371,15 +371,15 @@ func (r *outboxRepo) MarkRetry(ctx context.Context, delivery *biz.Delivery, at t
 		Updates(map[string]any{"status": "retrying", "next_retry_at": at, "last_error": lastError}).Error
 }
 
-func (r *outboxRepo) RetryDelivery(ctx context.Context, tx biz.Tx, eventID, subscriberID string) error {
+func (r *outboxRepo) RetryDelivery(ctx context.Context, tx biz.Tx, eventID, subscriberID string, expected uint64) error {
 	res := r.d.dbOr(tx).WithContext(ctx).Model(&deliveryPO{}).
-		Where("event_id = ? AND subscriber_id = ?", eventID, subscriberID).
+		Where("event_id = ? AND subscriber_id = ? AND status = ? AND attempts = ?", eventID, subscriberID, "retrying", expected).
 		Updates(map[string]any{"status": "pending", "next_retry_at": time.Now().UTC(), "last_error": ""})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return biz.ErrResourceNotFound
+		return biz.ConflictCode("DELIVERY_NOT_RETRYABLE", "投递状态已变化，请刷新后重试")
 	}
 	return nil
 }

@@ -789,12 +789,14 @@ func (x *EventDeliveriesReply) GetMeta() *ListMeta {
 }
 
 type RetryEventDeliveryRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
-	SubscriberId  string                 `protobuf:"bytes,2,opt,name=subscriber_id,json=subscriberId,proto3" json:"subscriber_id,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	EventId      string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	SubscriberId string                 `protobuf:"bytes,2,opt,name=subscriber_id,json=subscriberId,proto3" json:"subscriber_id,omitempty"`
+	Reason       string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Decimal attempts value observed on the retrying delivery.
+	ExpectedRevision string `protobuf:"bytes,4,opt,name=expected_revision,json=expectedRevision,proto3" json:"expected_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RetryEventDeliveryRequest) Reset() {
@@ -844,6 +846,13 @@ func (x *RetryEventDeliveryRequest) GetSubscriberId() string {
 func (x *RetryEventDeliveryRequest) GetReason() string {
 	if x != nil {
 		return x.Reason
+	}
+	return ""
+}
+
+func (x *RetryEventDeliveryRequest) GetExpectedRevision() string {
+	if x != nil {
+		return x.ExpectedRevision
 	}
 	return ""
 }
@@ -918,11 +927,12 @@ const file_api_usercenter_v1_integration_admin_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"\x7f\n" +
 	"\x14EventDeliveriesReply\x126\n" +
 	"\x05items\x18\x01 \x03(\v2 .api.usercenter.v1.EventDeliveryR\x05items\x12/\n" +
-	"\x04meta\x18\x02 \x01(\v2\x1b.api.usercenter.v1.ListMetaR\x04meta\"s\n" +
+	"\x04meta\x18\x02 \x01(\v2\x1b.api.usercenter.v1.ListMetaR\x04meta\"\xa0\x01\n" +
 	"\x19RetryEventDeliveryRequest\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12#\n" +
 	"\rsubscriber_id\x18\x02 \x01(\tR\fsubscriberId\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason2\xfd\t\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\x12+\n" +
+	"\x11expected_revision\x18\x04 \x01(\tR\x10expectedRevision2\xfd\t\n" +
 	"\x17IntegrationAdminService\x12\xa1\x01\n" +
 	"\x16ListIntegrationClients\x120.api.usercenter.v1.ListIntegrationClientsRequest\x1a*.api.usercenter.v1.IntegrationClientsReply\")\x82\xd3\xe4\x93\x02#\x12!/api/v1/admin/integration-clients\x12\xaf\x01\n" +
 	"\x17CreateIntegrationClient\x121.api.usercenter.v1.CreateIntegrationClientRequest\x1a3.api.usercenter.v1.IntegrationClientCredentialReply\",\x82\xd3\xe4\x93\x02&:\x01*\"!/api/v1/admin/integration-clients\x12\xa5\x01\n" +
