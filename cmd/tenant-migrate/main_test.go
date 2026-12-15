@@ -96,6 +96,10 @@ func TestMySQLCutoverVerifiesRollsBackAndPurgesOnlyPlatform(t *testing.T) {
 	checkCount("SELECT COUNT(*) FROM iam_audit_events WHERE event_id = ?", 1, eventID)
 	require.NoError(t, db.Exec("DELETE FROM "+table("iam_audit_events")+" WHERE event_id = ?", eventID).Error)
 
+	require.NoError(t, db.Exec("INSERT INTO "+table("organization_departments")+" (organization_id,code,name,created_at,updated_at) VALUES (?,?,?,?,?)", org.ID, "old", "old", now, now).Error)
+	require.ErrorContains(t, cutover(ctx, d, platform, org.ID, false, true, log), "empty source")
+	checkCount("SELECT COUNT(*) FROM tenant_schemas WHERE organization_id=? AND status='prepared'", 1, org.ID)
+	require.NoError(t, db.Exec("DELETE FROM "+table("organization_departments")+" WHERE organization_id=?", org.ID).Error)
 	require.NoError(t, cutover(ctx, d, platform, org.ID, true, false, log))
 	checkCount("SELECT COUNT(*) FROM "+table("organization_members"), 0)
 	require.NoError(t, cutover(ctx, d, platform, org.ID, false, false, log))

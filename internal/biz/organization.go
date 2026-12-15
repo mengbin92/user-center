@@ -192,11 +192,11 @@ func (uc *OrganizationUsecase) Create(ctx context.Context, actor ActorContext, i
 	return created, nil
 }
 
-// bootstrapTenant prepares the schema and then writes every tenant row in one
+// bootstrapTenant checks schema readiness and then writes every tenant row in one
 // transaction. It is idempotent: a provisioning row can be retried.
 func (uc *OrganizationUsecase) bootstrapTenant(ctx context.Context, actor ActorContext, org *Organization) (*Organization, error) {
-	if _, err := uc.TenantSchemas.EnsureTenantSchema(ctx, org.ID); err != nil {
-		return nil, fmt.Errorf("prepare tenant schema %d: %w", org.ID, err)
+	if err := uc.TenantSchemas.RequireTenantSchema(ctx, org.ID); err != nil {
+		return nil, err
 	}
 	tenantCtx := tenant.With(ctx, org.ID)
 	var created *Organization
@@ -235,7 +235,7 @@ func (uc *OrganizationUsecase) bootstrapTenant(ctx context.Context, actor ActorC
 		if err := uc.emit(ctx, tx, "organization", org.ID, created.Revision, "organization.created", string(payload)); err != nil {
 			return fmt.Errorf("emit: %w", err)
 		}
-		return nil
+		return uc.TenantSchemas.ActivateTenant(ctx, tx, org.ID, true)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap tenant %d: %w", org.ID, err)

@@ -9,10 +9,10 @@
 
 ### 1.1 启用租户独立 schema（可选，默认关闭）
 
-1. 先执行常规迁移（`cmd/migrate`，含 `015` / `016`）。
-2. `go run ./cmd/tenant-schema -all` 为所有活跃组织创建 schema 与表结构。
-3. 设置 `TENANT_SCHEMA_ISOLATION=1` 后滚动重启；`go run ./cmd/tenant-schema -list` 核对。
-4. 新建组织后需再执行 `-org <id>`（自动建库尚未接入）。
+1. 首次切换先停掉所有写入方和服务副本，备份平台与已有租户库，执行平台迁移至 020。
+2. 在维护进程启用隔离，先准备库，再预演和执行搬迁。参照[完整切换流程](tenancy.md#4-启用与-cutover)。
+3. 全量对账后统一启用所有副本，禁止混合读写两个来源。Compose 将隔离开关和前缀同时传给迁移与服务容器。
+4. 新建组织收到 TENANT_SCHEMA_PENDING 时，由专用账号执行 tenant-schema -org 对应编号，再由原创建人以相同 code 重试。主服务无需 DDL 权限。
 
 **默认关闭**。启用后租户数据（成员、角色、分配、约束、委派、审计、SCIM、目录同步）全部落在独立 schema；用 `cmd/tenant-migrate` 搬迁存量行，用 `scripts/dr/tenant-schemas.sh` 备份所有租户库。账号、会话与平台策略按设计留在平台 schema，见 `docs/tenancy.md` §6。
 

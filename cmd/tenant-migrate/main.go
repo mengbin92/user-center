@@ -95,7 +95,9 @@ func main() {
 		ids = append(ids, *orgID)
 	}
 	if *all {
-		found, err := d.TenantOrganizationIDs(context.Background())
+		var found []int64
+		err := d.DB().Table("tenant_schemas AS t").Joins("JOIN organizations AS o ON o.id = t.organization_id").
+			Where("t.status IN ? AND o.status <> ?", []string{"prepared", "ready"}, "provisioning").Order("t.organization_id").Pluck("t.organization_id", &found).Error
 		if err != nil {
 			log.Fatal("list tenant schemas", zap.Error(err))
 		}
@@ -151,12 +153,16 @@ func cutover(ctx context.Context, d *data.Data, platform string, orgID int64, dr
 	}
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		var lockedID int64
-		lock := tx.Raw("SELECT id FROM "+platform+".organizations WHERE id = ? FOR UPDATE", orgID).Scan(&lockedID)
+		lock := tx.Raw("SELECT id FROM "+platform+".organizations WHERE id = ? AND status <> ? FOR UPDATE", orgID, "provisioning").Scan(&lockedID)
 		if lock.Error != nil {
 			return lock.Error
 		}
 		if lock.RowsAffected != 1 {
 			return fmt.Errorf("organization %d not found", orgID)
+		}
+		var retired int64
+		if err := countRows(tx, "SELECT COUNT(*) FROM "+platform+".tenant_schemas WHERE organization_id = ? AND status = 'ready' AND platform_retired_at IS NOT NULL", &retired, orgID); err != nil {
+			return err
 		}
 		for i, spec := range specs {
 			source := platform + "." + identifier(spec.name)
@@ -164,8 +170,20 @@ func cutover(ctx context.Context, d *data.Data, platform string, orgID int64, dr
 			if err := countRows(tx, "SELECT COUNT(*) FROM "+source+" WHERE "+where, &rows[i], orgID); err != nil {
 				return fmt.Errorf("count %s: %w", spec.name, err)
 			}
+			if retired > 0 {
+				if rows[i] != 0 {
+					return fmt.Errorf("retired platform table %s contains new rows", spec.name)
+				}
+				continue
+			}
 			if rows[i] == 0 {
-				// A successful purge leaves the destination as the only copy.
+				var n int64
+				if err := countRows(tx, "SELECT COUNT(*) FROM "+identifier(schemaName)+"."+identifier(spec.name), &n); err != nil {
+					return err
+				}
+				if n != 0 {
+					return fmt.Errorf("destination %s contains %d rows for an empty source", spec.name, n)
+				}
 				continue
 			}
 			if err := copyTable(tx, platformName, schemaName, where, spec.name, orgID, rows[i]); err != nil {
@@ -188,7 +206,10 @@ func cutover(ctx context.Context, d *data.Data, platform string, orgID int64, dr
 				}
 			}
 		}
-		return nil
+		if retired > 0 {
+			return nil
+		}
+		return d.ActivateTenant(ctx, tx, orgID, purge)
 	}); err != nil {
 		return err
 	}

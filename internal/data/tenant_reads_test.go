@@ -1,6 +1,7 @@
 package data
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -15,8 +16,10 @@ func TestIsolatedAuditListAndDetailUseCurrentCopies(t *testing.T) {
 	ctx := t.Context()
 	_, err := d.EnsureTenantSchema(ctx, 7)
 	require.NoError(t, err)
+	require.NoError(t, d.InTx(ctx, func(ctx context.Context, tx biz.Tx) error { return d.ActivateTenant(ctx, tx, 7, false) }))
 	_, err = d.EnsureTenantSchema(ctx, 9)
 	require.NoError(t, err)
+	require.NoError(t, d.InTx(ctx, func(ctx context.Context, tx biz.Tx) error { return d.ActivateTenant(ctx, tx, 9, false) }))
 	repo := NewAuditRepo(d)
 	now := time.Now().UTC()
 	for _, e := range []biz.AuditEvent{
@@ -62,6 +65,7 @@ func TestAdminOrganizationListCountsTenantMemberships(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.EnsureTenantSchema(ctx, org.ID)
 	require.NoError(t, err)
+	require.NoError(t, d.InTx(ctx, func(ctx context.Context, tx biz.Tx) error { return d.ActivateTenant(ctx, tx, org.ID, false) }))
 	_, err = repo.AddMember(tenant.With(ctx, org.ID), nil, &biz.OrganizationMember{OrganizationID: org.ID, UserID: 1, Role: biz.OrgRoleOwner})
 	require.NoError(t, err)
 	_, err = repo.CreateOrganization(ctx, nil, &biz.Organization{Code: "reserved", Name: "Reserved", Status: biz.OrgStatusProvisioning})
@@ -71,4 +75,20 @@ func TestAdminOrganizationListCountsTenantMemberships(t *testing.T) {
 	require.Len(t, orgs, 2)
 	require.EqualValues(t, 1, orgs[0].MemberCount)
 	require.Zero(t, orgs[1].MemberCount)
+}
+
+func TestPreparedIsNotReady(t *testing.T) {
+	d := newTenantTestData(t, true)
+	ctx := t.Context()
+	org, err := NewOrganizationRepo(d).CreateOrganization(ctx, nil, &biz.Organization{Code: "switch", Name: "Switch"})
+	require.NoError(t, err)
+	_, err = d.EnsureTenantSchema(ctx, org.ID)
+	require.NoError(t, err)
+	require.Error(t, d.CheckTenantCutover(ctx))
+	require.NoError(t, d.InTx(ctx, func(ctx context.Context, tx biz.Tx) error { return d.ActivateTenant(ctx, tx, org.ID, false) }))
+	_, err = d.EnsureTenantSchema(ctx, org.ID)
+	require.NoError(t, err)
+	require.NoError(t, d.CheckTenantCutover(ctx))
+	d.tenancy.SchemaIsolation = false
+	require.Error(t, d.CheckTenantCutover(ctx))
 }

@@ -325,3 +325,9 @@ GET  /oidc/userinfo                      Bearer access token
 ### R14 个人信息保留与清理
 
 无 HTTP 接口，由 `cmd/retention` 执行（见 [运维手册](operations.md)）。默认保留期 365 天，dry-run 默认开启，`legal hold` 例外，审计与事件只保留不可逆 `user_id`。
+
+## 开发版管理接口变更
+
+| 接口 | 契约 |
+|---|---|
+| POST /api/v1/orgs | 隔离环境等待建库时返回 409 TENANT_SCHEMA_PENDING，原创建人保留同一 code 重试 |

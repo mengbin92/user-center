@@ -197,6 +197,11 @@ func (a *App) Run(version string) error {
 }
 
 func (a *App) bootstrap(ctx context.Context) error {
+	if a.svc.TenantSchemas != nil {
+		if err := a.svc.TenantSchemas.CheckTenantCutover(ctx); err != nil {
+			return err
+		}
+	}
 	username := strings.TrimSpace(os.Getenv("USER_CENTER_BOOTSTRAP_USERNAME"))
 	password := os.Getenv("USER_CENTER_BOOTSTRAP_PASSWORD")
 	if username == "" || password == "" {

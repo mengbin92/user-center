@@ -15,12 +15,12 @@ type TxManager interface {
 	InTx(context.Context, func(context.Context, Tx) error) error
 }
 
-// TenantProvisioner prepares the physical schema of one organization. It lives
-// behind an interface so biz never imports the data layer; the data
-// implementation returns an error when schema isolation is disabled.
+// TenantProvisioner checks the cutover gate and publishes a prepared tenant in the activation transaction.
 type TenantProvisioner interface {
 	IsolationEnabled() bool
-	EnsureTenantSchema(context.Context, int64) (string, error)
+	RequireTenantSchema(context.Context, int64) error
+	ActivateTenant(context.Context, Tx, int64, bool) error
+	CheckTenantCutover(context.Context) error
 }
 
 type UserRepo interface {

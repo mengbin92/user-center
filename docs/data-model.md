@@ -110,13 +110,14 @@ V2.3 起角色/分配合法上下文为 `platform` 与 `organization:{id}`：零
 
 ## 4.1 租户 schema 分域（V2.6 阶段④，默认关闭）
 
-启用 `data.tenancy.schema_isolation` 后，按组织路由到 `usercenter_org_<id>` 的独立 schema 与连接池：
+启用 `data.tenancy.schema_isolation` 后，按组织路由到 `usercenter_org_<id>` 的独立 schema，MySQL 使用同一连接池，SQLite 使用独立文件：
 
 | 数据 | 所在 schema |
 |---|---|
 | `scim_identities`、`scim_groups`、`scim_group_members`、`directory_objects`、`directory_sync_runs` | 各组织的独立 schema |
 | `scim_tokens`、`directory_sources`（治理凭据与配置） | 平台 schema，仍带 `organization_id` |
-| `users`、`organization_members`、`iam_*`、`iam_audit_events`、`iam_policy_state` 等存量表 | 平台 schema，继续逻辑隔离 |
+| 组织成员、部门、邀请、组织域 IAM 与审计 | 组织独立 schema |
+| 平台用户、会话、平台 IAM、全局策略版本与 Outbox | 平台 schema |
 
 分域边界与启用方式见 `docs/tenancy.md`。
 
@@ -138,3 +139,7 @@ V2.3 起角色/分配合法上下文为 `platform` 与 `organization:{id}`：零
 - 不提供物理删除；历史账单/审计/授权记录不级联删除。
 - 导出制品默认 24 小时过期，仅存本地受限目录，文件名使用随机 UUID。
 - 审计事件永久保留；安全事件按部署策略清理（当前无自动清理任务）。
+
+### 平台迁移 018–020
+
+- 018 在 tenant_schemas 增加 platform_retired_at。prepared 仅证明结构准备完成，ready 才允许读取已切换的租户。清理凭据与源数据清理共同提交。

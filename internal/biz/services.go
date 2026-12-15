@@ -138,9 +138,7 @@ func NewServices(
 		ActivationTTL: 24 * time.Hour, MaxLoginAttempts: 10, OrgInvitationTTL: 72 * time.Hour,
 		ArtifactDir: "artifacts", PublicBaseURL: "http://localhost:5173",
 	}
-	// Optional capability: a storage layer that can create per-organization
-	// schemas advertises it here, so organization creation can provision one
-	// before writing tenant rows.
+	// Maintenance prepares MySQL schemas before the service activates them.
 	if provisioner, ok := tx.(TenantProvisioner); ok {
 		s.TenantSchemas = provisioner
 	}
