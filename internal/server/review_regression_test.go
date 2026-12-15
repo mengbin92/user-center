@@ -226,6 +226,19 @@ func TestRegressionScopeSummary(t *testing.T) {
 	require.ElementsMatch(t, want, got)
 }
 
+func TestRegressionScheduledAssignmentPreview(t *testing.T) {
+	h := regressionHarness(t)
+	user := iamFixtureUser(t, h, "review_schedule")
+	role := iamFixtureRole(t, h, "review_schedule_role")
+	end := time.Now().UTC().Add(time.Hour)
+	_, err := h.svc.IAM.CreateAssignment(t.Context(), nil, &biz.Assignment{UserID: user.ID, RoleID: role.ID, StartsAt: end.Add(-2 * time.Hour), ExpiresAt: &end, Boundary: authorization.Scope{All: true}, Origin: biz.OriginExplicit})
+	require.NoError(t, err)
+	body := map[string]any{"role_id": fmt.Sprint(role.ID), "user_ids": []string{fmt.Sprint(user.ID)}, "starts_at": end.Add(time.Minute).Format(time.RFC3339)}
+	r := h.do("POST", "/api/v1/admin/iam/assignments:batch-preview", body, "", true)
+	require.Equal(t, 200, r.Code)
+	require.Len(t, decode[map[string]any](t, r)["eligible_user_ids"], 1)
+}
+
 func TestRegressionMemberEventVersions(t *testing.T) {
 	h := regressionHarness(t)
 	id := orgByCode(t, h, "review-rev")
@@ -271,6 +284,32 @@ func TestRegressionRolePreview(t *testing.T) {
 	require.Contains(t, body["permission_diff_removed"], "identity.user.read")
 	t.Logf("inherited users=1 reported=%v", body["affected_user_count"])
 	require.Equal(t, "1", fmt.Sprint(body["affected_user_count"]))
+}
+
+func TestRegressionBatchCapacity(t *testing.T) {
+	h := regressionHarness(t)
+	first := iamFixtureUser(t, h, "review_cap_a")
+	second := iamFixtureUser(t, h, "review_cap_b")
+	role := iamFixtureRole(t, h, "review_one_seat")
+	capacity := int64(1)
+	role.MaxMembers = &capacity
+	role, err := h.svc.IAM.UpdateRole(t.Context(), nil, role, role.Revision)
+	require.NoError(t, err)
+	path := "/api/v1/admin/iam/assignments:"
+	params := map[string]any{"user_ids": []string{fmt.Sprint(first.ID), fmt.Sprint(second.ID)}, "role_id": fmt.Sprint(role.ID)}
+	r := h.do("POST", path+"batch-preview", params, "", true)
+	require.Equal(t, 200, r.Code)
+	preview := decode[struct {
+		Eligible []string `json:"eligible_user_ids"`
+	}](t, r)
+	params["reason"] = "review"
+	r = h.do("POST", path+"batch-assign", iamBody(h, params), "", true)
+	count, err := h.svc.IAM.CountActiveAssignmentsForRole(t.Context(), nil, role.ID)
+	require.NoError(t, err)
+	t.Logf("eligible=%d capacity=1 submit=%d persisted=%d", len(preview.Eligible), r.Code, count)
+	require.Zero(t, count)
+	require.Equal(t, http.StatusConflict, r.Code)
+	require.Empty(t, preview.Eligible)
 }
 
 func TestRegressionPreparedSchemaVisibility(t *testing.T) {

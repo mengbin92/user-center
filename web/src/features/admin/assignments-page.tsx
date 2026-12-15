@@ -119,6 +119,7 @@ export function AdminAssignmentsPage() {
       user_ids: [...selected],
       role_id: roleId,
       boundary: buildBoundary(),
+      starts_at: toRfc3339(startsAt),
       expires_at: toRfc3339(expiresAt),
     })
 
@@ -128,6 +129,7 @@ export function AdminAssignmentsPage() {
         user_id: selected.size === 1 ? [...selected][0] : '',
         role_id: roleId,
         boundary: buildBoundary(),
+        starts_at: toRfc3339(startsAt),
         expires_at: toRfc3339(expiresAt),
       }),
     onSuccess: (data) => setSinglePreview(data),

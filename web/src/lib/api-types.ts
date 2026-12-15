@@ -3335,12 +3335,16 @@ export interface components {
             role_id?: string;
             boundary?: components["schemas"]["api.usercenter.v1.Scope"];
             expires_at?: string;
+            /** @description Defaults to now, matching assignment creation. */
+            starts_at?: string;
         };
         "api.usercenter.v1.PreviewBatchAssignRequest": {
             user_ids?: string[];
             role_id?: string;
             boundary?: components["schemas"]["api.usercenter.v1.Scope"];
             expires_at?: string;
+            /** @description Defaults to now, matching assignment creation. */
+            starts_at?: string;
         };
         "api.usercenter.v1.PreviewReply": {
             warnings?: string[];

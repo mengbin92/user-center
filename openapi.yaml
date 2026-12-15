@@ -5585,6 +5585,9 @@ components:
                     $ref: '#/components/schemas/api.usercenter.v1.Scope'
                 expires_at:
                     type: string
+                starts_at:
+                    type: string
+                    description: Defaults to now, matching assignment creation.
         api.usercenter.v1.PreviewBatchAssignRequest:
             type: object
             properties:
@@ -5598,6 +5601,9 @@ components:
                     $ref: '#/components/schemas/api.usercenter.v1.Scope'
                 expires_at:
                     type: string
+                starts_at:
+                    type: string
+                    description: Defaults to now, matching assignment creation.
         api.usercenter.v1.PreviewReply:
             type: object
             properties:

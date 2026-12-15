@@ -554,6 +554,8 @@ message PreviewAssignmentRequest {
   string role_id = 2;
   Scope boundary = 3;
   string expires_at = 4;
+  // Defaults to now, matching assignment creation.
+  string starts_at = 5;
 }
 
 message PreviewAssignmentReply {
@@ -573,6 +575,8 @@ message PreviewBatchAssignRequest {
   string role_id = 2;
   Scope boundary = 3;
   string expires_at = 4;
+  // Defaults to now, matching assignment creation.
+  string starts_at = 5;
 }
 
 message BatchPreviewReply {

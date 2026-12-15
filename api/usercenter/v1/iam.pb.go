@@ -3853,11 +3853,13 @@ func (x *RevokeAssignmentRequest) GetExpectedRevision() string {
 }
 
 type PreviewAssignmentRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	RoleId        string                 `protobuf:"bytes,2,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
-	Boundary      *Scope                 `protobuf:"bytes,3,opt,name=boundary,proto3" json:"boundary,omitempty"`
-	ExpiresAt     string                 `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	UserId    string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	RoleId    string                 `protobuf:"bytes,2,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
+	Boundary  *Scope                 `protobuf:"bytes,3,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	ExpiresAt string                 `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Defaults to now, matching assignment creation.
+	StartsAt      string `protobuf:"bytes,5,opt,name=starts_at,json=startsAt,proto3" json:"starts_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3916,6 +3918,13 @@ func (x *PreviewAssignmentRequest) GetBoundary() *Scope {
 func (x *PreviewAssignmentRequest) GetExpiresAt() string {
 	if x != nil {
 		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *PreviewAssignmentRequest) GetStartsAt() string {
+	if x != nil {
+		return x.StartsAt
 	}
 	return ""
 }
@@ -4029,11 +4038,13 @@ func (x *PreviewAssignmentReply) GetMaxMembers() string {
 }
 
 type PreviewBatchAssignRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	UserIds       []string               `protobuf:"bytes,1,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"`
-	RoleId        string                 `protobuf:"bytes,2,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
-	Boundary      *Scope                 `protobuf:"bytes,3,opt,name=boundary,proto3" json:"boundary,omitempty"`
-	ExpiresAt     string                 `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	UserIds   []string               `protobuf:"bytes,1,rep,name=user_ids,json=userIds,proto3" json:"user_ids,omitempty"`
+	RoleId    string                 `protobuf:"bytes,2,opt,name=role_id,json=roleId,proto3" json:"role_id,omitempty"`
+	Boundary  *Scope                 `protobuf:"bytes,3,opt,name=boundary,proto3" json:"boundary,omitempty"`
+	ExpiresAt string                 `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Defaults to now, matching assignment creation.
+	StartsAt      string `protobuf:"bytes,5,opt,name=starts_at,json=startsAt,proto3" json:"starts_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4092,6 +4103,13 @@ func (x *PreviewBatchAssignRequest) GetBoundary() *Scope {
 func (x *PreviewBatchAssignRequest) GetExpiresAt() string {
 	if x != nil {
 		return x.ExpiresAt
+	}
+	return ""
+}
+
+func (x *PreviewBatchAssignRequest) GetStartsAt() string {
+	if x != nil {
+		return x.StartsAt
 	}
 	return ""
 }
@@ -5798,13 +5816,14 @@ const file_api_usercenter_v1_iam_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x128\n" +
 	"\x18expected_policy_revision\x18\x03 \x01(\tR\x16expectedPolicyRevision\x12+\n" +
-	"\x11expected_revision\x18\x04 \x01(\tR\x10expectedRevision\"\xa1\x01\n" +
+	"\x11expected_revision\x18\x04 \x01(\tR\x10expectedRevision\"\xbe\x01\n" +
 	"\x18PreviewAssignmentRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x17\n" +
 	"\arole_id\x18\x02 \x01(\tR\x06roleId\x124\n" +
 	"\bboundary\x18\x03 \x01(\v2\x18.api.usercenter.v1.ScopeR\bboundary\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\tR\texpiresAt\"\xf9\x02\n" +
+	"expires_at\x18\x04 \x01(\tR\texpiresAt\x12\x1b\n" +
+	"\tstarts_at\x18\x05 \x01(\tR\bstartsAt\"\xf9\x02\n" +
 	"\x16PreviewAssignmentReply\x12\x1a\n" +
 	"\beligible\x18\x01 \x01(\bR\beligible\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12F\n" +
@@ -5817,13 +5836,14 @@ const file_api_usercenter_v1_iam_proto_rawDesc = "" +
 	"\vrole_status\x18\b \x01(\tR\n" +
 	"roleStatus\x12\x1f\n" +
 	"\vmax_members\x18\t \x01(\tR\n" +
-	"maxMembers\"\xa4\x01\n" +
+	"maxMembers\"\xc1\x01\n" +
 	"\x19PreviewBatchAssignRequest\x12\x19\n" +
 	"\buser_ids\x18\x01 \x03(\tR\auserIds\x12\x17\n" +
 	"\arole_id\x18\x02 \x01(\tR\x06roleId\x124\n" +
 	"\bboundary\x18\x03 \x01(\v2\x18.api.usercenter.v1.ScopeR\bboundary\x12\x1d\n" +
 	"\n" +
-	"expires_at\x18\x04 \x01(\tR\texpiresAt\"|\n" +
+	"expires_at\x18\x04 \x01(\tR\texpiresAt\x12\x1b\n" +
+	"\tstarts_at\x18\x05 \x01(\tR\bstartsAt\"|\n" +
 	"\x11BatchPreviewReply\x12*\n" +
 	"\x11eligible_user_ids\x18\x01 \x03(\tR\x0feligibleUserIds\x12;\n" +
 	"\bfailures\x18\x02 \x03(\v2\x1f.api.usercenter.v1.BatchFailureR\bfailures\"?\n" +

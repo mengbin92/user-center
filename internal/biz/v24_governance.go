@@ -28,8 +28,8 @@ type AssignmentPreview struct {
 // delegates eligibility to PreviewBatch (the single shared calculation path)
 // and derives the resulting permissions from the same fact loader used by the
 // real assignment flow.
-func (uc *IAMUsecase) PreviewAssignment(ctx context.Context, actor ActorContext, userID, roleID int64, boundary authorization.Scope, expires *time.Time) (*AssignmentPreview, error) {
-	batch, err := uc.PreviewBatch(ctx, actor, []int64{userID}, roleID, boundary, expires)
+func (uc *IAMUsecase) PreviewAssignment(ctx context.Context, actor ActorContext, userID, roleID int64, boundary authorization.Scope, starts time.Time, expires *time.Time) (*AssignmentPreview, error) {
+	batch, err := uc.PreviewBatch(ctx, actor, []int64{userID}, roleID, boundary, starts, expires)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +69,9 @@ func (uc *IAMUsecase) PreviewAssignment(ctx context.Context, actor ActorContext,
 		return nil, ErrDependency
 	}
 	now := uc.Clock.Now()
+	if starts.After(now) {
+		now = starts
+	}
 	active := []int64{}
 	for _, a := range assignments {
 		if a.Active(now) {

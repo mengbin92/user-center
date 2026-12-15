@@ -36,8 +36,9 @@ type RolePreview struct {
 }
 
 type BatchPreview struct {
-	Eligible []int64
-	Failures []BatchFailure
+	CapacityExceeded bool
+	Eligible         []int64
+	Failures         []BatchFailure
 }
 
 type BatchFailure struct {
@@ -1056,7 +1057,7 @@ func (uc *IAMUsecase) RevokeAssignment(ctx context.Context, actor ActorContext, 
 	return out, err
 }
 
-func (uc *IAMUsecase) PreviewBatch(ctx context.Context, actor ActorContext, userIDs []int64, roleID int64, boundary authorization.Scope, expires *time.Time) (*BatchPreview, error) {
+func (uc *IAMUsecase) PreviewBatch(ctx context.Context, actor ActorContext, userIDs []int64, roleID int64, boundary authorization.Scope, starts time.Time, expires *time.Time) (*BatchPreview, error) {
 	currentActor, actorErr := uc.currentIAMActor(ctx, actor)
 	if actorErr != nil {
 		return nil, actorErr
@@ -1070,7 +1071,10 @@ func (uc *IAMUsecase) PreviewBatch(ctx context.Context, actor ActorContext, user
 		return nil, err
 	}
 	now := uc.Clock.Now().UTC()
-	if expires != nil && !now.Before(*expires) {
+	if starts.IsZero() {
+		starts = now
+	}
+	if expires != nil && (!now.Before(*expires) || !starts.Before(*expires)) {
 		return nil, Validation("有效期不合法")
 	}
 	out := &BatchPreview{}
@@ -1083,14 +1087,33 @@ func (uc *IAMUsecase) PreviewBatch(ctx context.Context, actor ActorContext, user
 		if _, err := uc.Authorize(ctx, actor, "iam.assignment.create", uid, false); err != nil {
 			return nil, err
 		}
-		if err := uc.checkDelegation(ctx, nil, actor, uid, roleID, "assign", boundary, now, expires); err != nil {
+		if err := uc.checkDelegation(ctx, nil, actor, uid, roleID, "assign", boundary, starts, expires); err != nil {
 			return nil, err
 		}
-		if err := uc.validateAssignment(ctx, nil, &Assignment{UserID: uid, RoleID: roleID, Boundary: boundary, StartsAt: now, ExpiresAt: expires}); err != nil {
+		if err := uc.validateAssignment(ctx, nil, &Assignment{UserID: uid, RoleID: roleID, Boundary: boundary, StartsAt: starts, ExpiresAt: expires}); err != nil {
 			out.Failures = append(out.Failures, BatchFailure{UserID: uid, Reason: err.Error()})
 			continue
 		}
 		out.Eligible = append(out.Eligible, uid)
+	}
+	if len(out.Eligible) > 1 {
+		role, err := uc.IAM.GetRole(ctx, nil, roleID)
+		if err != nil {
+			return nil, ErrDependency
+		}
+		if role.MaxMembers != nil {
+			used, err := uc.IAM.CountActiveAssignmentsForRole(ctx, nil, roleID)
+			if err != nil {
+				return nil, ErrDependency
+			}
+			if used+int64(len(out.Eligible)) > *role.MaxMembers {
+				out.CapacityExceeded = true
+				for _, uid := range out.Eligible {
+					out.Failures = append(out.Failures, BatchFailure{UserID: uid, Reason: "整批分配将超过角色成员上限"})
+				}
+				out.Eligible = nil
+			}
+		}
 	}
 	return out, nil
 }
@@ -1107,9 +1130,16 @@ func (uc *IAMUsecase) BatchAssign(ctx context.Context, actor ActorContext, userI
 	if err := uc.RequireStepUp(ctx, actor); err != nil {
 		return nil, err
 	}
-	preview, err := uc.PreviewBatch(ctx, actor, userIDs, roleID, boundary, expires)
+	now := uc.Clock.Now().UTC()
+	if starts.IsZero() {
+		starts = now
+	}
+	preview, err := uc.PreviewBatch(ctx, actor, userIDs, roleID, boundary, starts, expires)
 	if err != nil {
 		return nil, err
+	}
+	if preview.CapacityExceeded {
+		return nil, ErrRoleConstraint
 	}
 	if len(preview.Failures) > 0 {
 		return nil, Validation(fmt.Sprintf("批量授权预检失败 %d 项，请先处理", len(preview.Failures)))
@@ -1117,13 +1147,6 @@ func (uc *IAMUsecase) BatchAssign(ctx context.Context, actor ActorContext, userI
 	boundary, err = normalizeAssignmentScope(boundary)
 	if err != nil {
 		return nil, err
-	}
-	now := uc.Clock.Now().UTC()
-	if starts.IsZero() {
-		starts = now
-	}
-	if expires != nil && !starts.Before(*expires) {
-		return nil, Validation("有效期不合法")
 	}
 	var created []*Assignment
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {

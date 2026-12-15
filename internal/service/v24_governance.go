@@ -110,7 +110,11 @@ func (s *IAMService) PreviewAssignment(ctx context.Context, req *usercv1.Preview
 	if !expires.IsZero() {
 		expPtr = &expires
 	}
-	preview, err := s.iam.PreviewAssignment(ctx, requestMeta(ctx), userID, roleID, boundary, expPtr)
+	starts, err := biz.ParseTime(req.GetStartsAt(), "starts_at")
+	if err != nil {
+		return nil, err
+	}
+	preview, err := s.iam.PreviewAssignment(ctx, requestMeta(ctx), userID, roleID, boundary, starts, expPtr)
 	if err != nil {
 		return nil, err
 	}

@@ -586,7 +586,11 @@ func (s *IAMService) PreviewBatchAssign(ctx context.Context, req *usercv1.Previe
 	if !expires.IsZero() {
 		expPtr = &expires
 	}
-	preview, err := s.iam.PreviewBatch(ctx, requestMeta(ctx), userIDs, roleID, boundary, expPtr)
+	starts, err := biz.ParseTime(req.GetStartsAt(), "starts_at")
+	if err != nil {
+		return nil, err
+	}
+	preview, err := s.iam.PreviewBatch(ctx, requestMeta(ctx), userIDs, roleID, boundary, starts, expPtr)
 	if err != nil {
 		return nil, err
 	}
