@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -1009,7 +1008,7 @@ func (uc *UserUsecase) EffectivePermissions(ctx context.Context, actor ActorCont
 }
 
 func (uc *UserUsecase) ExportUsers(ctx context.Context, actor ActorContext, keyword, status string, fields []string, roleID int64, mfa *bool, reason string) (*ExportJob, error) {
-	filter, _, err := uc.listUserFilter(ctx, actor, "identity.user.export", UserFilter{Keyword: keyword, Status: status, RoleID: roleID, MFA: mfa, Limit: 100000})
+	filter, facts, err := uc.listUserFilter(ctx, actor, "identity.user.export", UserFilter{Keyword: keyword, Status: status, RoleID: roleID, MFA: mfa, Limit: 500})
 	if err != nil {
 		return nil, err
 	}
@@ -1026,76 +1025,27 @@ func (uc *UserUsecase) ExportUsers(ctx context.Context, actor ActorContext, keyw
 			return nil, Validation("不支持的导出字段: " + f)
 		}
 	}
-	users, _, err := uc.Users.List(ctx, nil, filter)
-	if err != nil {
-		return nil, ErrDependency
-	}
 	job := &ExportJob{
 		Kind: "users", ActorUserID: actor.User.ID, ActorSessionID: actor.Session.ID,
 		ScopeSnapshot: snapshot, RequestedFields: fields, Status: ExportPending,
 		CreatedAt: uc.Clock.Now().UTC(), ExpiresAt: uc.Clock.Now().Add(24 * time.Hour),
 		ArtifactName: uc.IDs.NewID() + ".csv",
 	}
-	path := filepath.Join(uc.ArtifactDir, job.ArtifactName)
-	keepArtifact := false
-	defer func() {
-		if !keepArtifact {
-			_ = os.Remove(path)
-		}
-	}()
-	if err := os.MkdirAll(uc.ArtifactDir, 0o750); err != nil {
-		return nil, ErrDependency
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := uc.newExportFile(job.ArtifactName)
 	if err != nil {
 		return nil, ErrDependency
 	}
+	keepArtifact := false
+	defer func() {
+		if !keepArtifact {
+			_ = os.Remove(f.Name())
+		}
+	}()
 	w := csv.NewWriter(f)
 	_ = w.Write(fields)
-	for _, u := range users {
-		d, derr := uc.Decide(ctx, actor, "identity.user.export", u.ID, false)
-		if derr != nil {
-			_ = f.Close()
-			return nil, ErrAuthorizationDown
-		}
-		if !d.Allowed {
-			continue
-		}
-		if slices.Contains(fields, "email") || slices.Contains(fields, "email_verified") {
-			if _, err := uc.Authorize(ctx, actor, "identity.user.contact.read", u.ID, false); err != nil {
-				_ = f.Close()
-				return nil, err
-			}
-		}
-		roles, _ := uc.Users.RolesForUser(ctx, nil, u.ID)
-		row := make([]string, 0, len(fields))
-		for _, field := range fields {
-			switch field {
-			case "id":
-				row = append(row, itoa(u.ID))
-			case "username":
-				row = append(row, u.Username)
-			case "display_name":
-				row = append(row, u.DisplayName)
-			case "email":
-				row = append(row, u.Email)
-			case "email_verified":
-				row = append(row, fmt.Sprint(u.EmailVerified))
-			case "status":
-				row = append(row, u.Status)
-			case "mfa_enabled":
-				row = append(row, fmt.Sprint(u.MFAEnabled))
-			case "created_at":
-				row = append(row, u.CreatedAt.Format(time.RFC3339))
-			case "roles":
-				codes := make([]string, 0, len(roles))
-				for _, r := range roles {
-					codes = append(codes, r.Code)
-				}
-				row = append(row, strings.Join(codes, "|"))
-			}
-		}
-		_ = w.Write(csvSafeRow(row))
+	if err := uc.writeUserRows(ctx, actor, filter, facts, fields, w); err != nil {
+		_ = f.Close()
+		return nil, err
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
@@ -1109,6 +1059,9 @@ func (uc *UserUsecase) ExportUsers(ctx context.Context, actor ActorContext, keyw
 	var saved *ExportJob
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		var err error
+		if err := uc.checkExportCommit(ctx, tx, actor, job, facts.PolicyRevision); err != nil {
+			return err
+		}
 		saved, err = uc.Exports.Create(ctx, tx, job)
 		if err != nil {
 			return err
@@ -1196,4 +1149,82 @@ func (uc *UserUsecase) ensureNotLastRootTx(ctx context.Context, tx Tx, targetID 
 func mustJSON(v any) []byte {
 	b, _ := jsonx.Marshal(v)
 	return b
+}
+
+func (uc *UserUsecase) writeUserRows(ctx context.Context, actor ActorContext, filter UserFilter, facts *AuthzFacts, fields []string, w *csv.Writer) error {
+	withRoles := slices.Contains(fields, "roles")
+	contact := slices.Contains(fields, "email") || slices.Contains(fields, "email_verified")
+	for {
+		users, total, err := uc.Users.List(ctx, nil, filter)
+		if err != nil {
+			return ErrDependency
+		}
+		if total > maxExportRows {
+			return Validation("导出超过 100000 行，请缩小筛选范围")
+		}
+		var roles map[int64][]RoleRef
+		if withRoles {
+			ids := make([]int64, 0, len(users))
+			for _, u := range users {
+				ids = append(ids, u.ID)
+			}
+			roles, err = uc.Users.RolesForUsers(ctx, nil, ids)
+			if err != nil {
+				return ErrDependency
+			}
+		}
+		for _, u := range users {
+			d, err := uc.decideWithFacts(ctx, facts, actor, "identity.user.export", u.ID, false)
+			if err != nil {
+				return ErrAuthorizationDown
+			}
+			if !d.Allowed {
+				continue
+			}
+			if contact {
+				d, err := uc.decideWithFacts(ctx, facts, actor, "identity.user.contact.read", u.ID, false)
+				if err != nil {
+					return ErrAuthorizationDown
+				}
+				if !d.Allowed {
+					return ErrPermissionDenied
+				}
+			}
+			row := make([]string, 0, len(fields))
+			for _, field := range fields {
+				switch field {
+				case "id":
+					row = append(row, itoa(u.ID))
+				case "username":
+					row = append(row, u.Username)
+				case "display_name":
+					row = append(row, u.DisplayName)
+				case "email":
+					row = append(row, u.Email)
+				case "email_verified":
+					row = append(row, fmt.Sprint(u.EmailVerified))
+				case "status":
+					row = append(row, u.Status)
+				case "mfa_enabled":
+					row = append(row, fmt.Sprint(u.MFAEnabled))
+				case "created_at":
+					row = append(row, u.CreatedAt.Format(time.RFC3339))
+				case "roles":
+					codes := make([]string, 0, len(roles[u.ID]))
+					for _, r := range roles[u.ID] {
+						codes = append(codes, r.Code)
+					}
+					row = append(row, strings.Join(codes, "|"))
+				}
+			}
+			if err := w.Write(csvSafeRow(row)); err != nil {
+				return ErrDependency
+			}
+		}
+
+		filter.Offset += len(users)
+		if len(users) == 0 || int64(filter.Offset) >= total {
+			return nil
+		}
+	}
 }

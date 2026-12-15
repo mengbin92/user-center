@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -55,6 +57,70 @@ func TestRegressionFinishRun(t *testing.T) {
 	require.NoError(t, db.Table("directory_sync_runs").Select("status").Where("source_id = ?", id).Row().Scan(&status))
 	t.Logf("HTTP %d, run=%s, cursor=%q", r.Code, status, cursor)
 	require.Empty(t, cursor, "must not advance if completion did not commit")
+}
+
+type reviewUserRepo struct {
+	biz.UserRepo
+	actorID    int64
+	one, batch int
+	fail       bool
+}
+
+func (u *reviewUserRepo) RolesForUser(ctx context.Context, tx biz.Tx, id int64) ([]biz.RoleRef, error) {
+	if id == u.actorID {
+		return u.UserRepo.RolesForUser(ctx, tx, id)
+	}
+	u.one++
+	if u.fail {
+		return nil, biz.ErrDependency
+	}
+	return u.UserRepo.RolesForUser(ctx, tx, id)
+}
+
+func (u *reviewUserRepo) RolesForUsers(ctx context.Context, tx biz.Tx, ids []int64) (map[int64][]biz.RoleRef, error) {
+	u.batch++
+	if u.fail {
+		return nil, biz.ErrDependency
+	}
+	return u.UserRepo.RolesForUsers(ctx, tx, ids)
+}
+
+func TestRegressionExport(t *testing.T) {
+	h := regressionHarness(t)
+	for i := range 9 {
+		name := fmt.Sprintf("review_user_%d", i)
+		_, err := h.svc.Users.Create(t.Context(), nil, &biz.User{Username: name, UsernameNormalized: name, Status: biz.UserStatusEnabled})
+		require.NoError(t, err)
+	}
+	actor, err := h.svc.Users.GetByUsername(t.Context(), nil, "root")
+	require.NoError(t, err)
+	repo := &reviewUserRepo{UserRepo: h.svc.Users, actorID: actor.ID}
+	h.svc.Users = repo
+	for _, field := range []string{"id", "roles"} {
+		t.Run(field, func(t *testing.T) {
+			repo.fail = field == "roles"
+			repo.one, repo.batch = 0, 0
+			r := h.management("POST", "/api/v1/admin/users:export", map[string]any{"fields": []string{field}, "reason": "review"}, "", true)
+			require.True(t, r.Code == 200 || r.Code >= 500)
+			status := ""
+			if r.Code == 200 {
+				status, _ = decode[map[string]any](t, r)["status"].(string)
+			}
+			t.Logf("%s HTTP %d, status=%s, single=%d batch=%d", field, r.Code, status, repo.one, repo.batch)
+			if repo.fail {
+				require.Equal(t, 503, r.Code)
+				require.Zero(t, repo.one)
+				require.Equal(t, 1, repo.batch)
+				files, err := filepath.Glob(filepath.Join(h.artDir, "*.csv"))
+				require.NoError(t, err)
+				require.Len(t, files, 1, "only the earlier successful export should remain")
+				require.NotEqual(t, "ready", status)
+			} else {
+				require.Equal(t, 200, r.Code)
+				require.Zero(t, repo.one+repo.batch)
+			}
+		})
+	}
 }
 
 func TestRegressionDeliveryLease(t *testing.T) {

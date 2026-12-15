@@ -2,6 +2,8 @@ package biz
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -52,4 +54,23 @@ func csvSafeRow(row []string) []string {
 		}
 	}
 	return row
+}
+
+const maxExportRows = 100000
+
+// Recheck after CSV generation, before the job can become visible.
+func (s *Services) checkExportCommit(ctx context.Context, tx Tx, actor ActorContext, job *ExportJob, policy uint64) error {
+	var a exportAuthority
+	if jsonx.Unmarshal([]byte(job.ScopeSnapshot), &a) != nil || a.PolicyRevision == 0 || !s.Clock.Now().Before(a.ValidUntil) || policy != 0 && policy != a.PolicyRevision {
+		return ErrPermissionDenied
+	}
+	actor.ExpectedPolicyRevision = a.PolicyRevision
+	return s.managementPolicy(ctx, tx, actor)
+}
+
+func (s *Services) newExportFile(name string) (*os.File, error) {
+	if err := os.MkdirAll(s.ArtifactDir, 0750); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(s.ArtifactDir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 }
