@@ -22,6 +22,7 @@ else
   ./scripts/gen-check.sh
 fi
 
+bash scripts/check-architecture.sh
 bash scripts/dr/tenant-schemas-test.sh
 go vet ./...
 go test ./...
