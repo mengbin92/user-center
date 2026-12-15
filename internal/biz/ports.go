@@ -281,6 +281,11 @@ type AssignmentItem struct {
 	RoleName    string
 }
 
+type WebhookSender interface {
+	Configured() bool
+	Send(context.Context, string, string, []byte) error
+}
+
 type OutboxRepo interface {
 	Append(context.Context, Tx, *Event) error
 	PendingEventsForClient(context.Context, Tx, *IntegrationClient, int) ([]*Event, error)

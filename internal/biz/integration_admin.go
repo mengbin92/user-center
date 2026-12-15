@@ -1,19 +1,12 @@
 package biz
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -288,7 +281,7 @@ func (uc *IntegrationAdminUsecase) Dispatch(ctx context.Context) error {
 	if len(subscribers) == 0 {
 		return nil
 	}
-	if len(strings.TrimSpace(os.Getenv("OUTBOX_SIGNING_SECRET"))) < 32 {
+	if !uc.sender.Configured() {
 		return Validation("OUTBOX_SIGNING_SECRET 必须至少为 32 字节")
 	}
 	now := uc.Clock.Now().UTC()
@@ -358,29 +351,7 @@ func (uc *IntegrationAdminUsecase) deliver(ctx context.Context, d *Delivery) err
 	if err != nil {
 		return errors.New("invalid webhook event payload")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, current.CallbackURL, bytes.NewReader(body))
-	if err != nil {
-		return errors.New("invalid webhook request URL")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-UserCenter-Event", d.EventType)
-	secret := os.Getenv("OUTBOX_SIGNING_SECRET")
-	if len(strings.TrimSpace(secret)) < 32 {
-		return errors.New("outbox signing secret must be at least 32 bytes")
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	req.Header.Set("X-UserCenter-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return errors.New("webhook connection failed")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook status %d", resp.StatusCode)
-	}
-	return nil
+	return uc.sender.Send(ctx, current.CallbackURL, d.EventType, body)
 }
 
 func (uc *IntegrationAdminUsecase) StartWorker(ctx context.Context) {

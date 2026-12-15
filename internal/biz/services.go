@@ -66,7 +66,10 @@ type IAMUsecase struct{ *Services }
 type AuditUsecase struct{ *Services }
 type SettingsUsecase struct{ *Services }
 type IntegrationUsecase struct{ *Services }
-type IntegrationAdminUsecase struct{ *Services }
+type IntegrationAdminUsecase struct {
+	*Services
+	sender WebhookSender
+}
 type OrganizationUsecase struct{ *Services }
 type OrgIAMUsecase struct{ *Services }
 type WebAuthnUsecase struct{ *Services }
@@ -79,8 +82,8 @@ func NewIAMUsecase(s *Services) *IAMUsecase                 { return &IAMUsecase
 func NewAuditUsecase(s *Services) *AuditUsecase             { return &AuditUsecase{Services: s} }
 func NewSettingsUsecase(s *Services) *SettingsUsecase       { return &SettingsUsecase{Services: s} }
 func NewIntegrationUsecase(s *Services) *IntegrationUsecase { return &IntegrationUsecase{Services: s} }
-func NewIntegrationAdminUsecase(s *Services) *IntegrationAdminUsecase {
-	return &IntegrationAdminUsecase{Services: s}
+func NewIntegrationAdminUsecase(s *Services, sender WebhookSender) *IntegrationAdminUsecase {
+	return &IntegrationAdminUsecase{Services: s, sender: sender}
 }
 
 func NewOrganizationUsecase(s *Services) *OrganizationUsecase {

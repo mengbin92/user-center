@@ -43,5 +43,7 @@ var ProviderSet = wire.NewSet(
 	NewOrgIAMRepo,
 	NewSCIMRepo,
 	NewDirectoryRepo,
+	NewDirectoryConnectors,
+	NewWebhookSender,
 	NewOAuthRegistry,
 )

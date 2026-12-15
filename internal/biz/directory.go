@@ -193,7 +193,7 @@ func (uc *DirectoryUsecase) CreateSource(ctx context.Context, actor ActorContext
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	if _, err := validateDirectoryURL(cfg.URL, directorySchemes(kind)...); err != nil {
+	if _, err := ValidateDirectoryURL(cfg.URL, directorySchemes(kind)...); err != nil {
 		return nil, err
 	}
 	org, err := uc.Organizations.GetOrganization(ctx, nil, orgID)
@@ -261,7 +261,7 @@ func (uc *DirectoryUsecase) UpdateSource(ctx context.Context, actor ActorContext
 			if err := cfg.validate(); err != nil {
 				return err
 			}
-			if _, err := validateDirectoryURL(cfg.URL, directorySchemes(current.Kind)...); err != nil {
+			if _, err := ValidateDirectoryURL(cfg.URL, directorySchemes(current.Kind)...); err != nil {
 				return err
 			}
 			resetCursor = current.Config != *cfg
