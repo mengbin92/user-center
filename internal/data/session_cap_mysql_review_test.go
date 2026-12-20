@@ -69,7 +69,7 @@ func TestMySQLSessionCapSerialisesOnUserRow(t *testing.T) {
 				excess = len(live)
 			}
 			for i := 0; i < excess; i++ {
-				if err := sessions.Revoke(ctx, tx, live[i].ID, &now); err != nil {
+				if err := sessions.Revoke(ctx, tx, user.ID, []string{live[i].ID}, now); err != nil {
 					return err
 				}
 			}

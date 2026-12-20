@@ -87,15 +87,18 @@ func (uc *RetentionUsecase) systemAudit(ctx context.Context, tx Tx, action strin
 
 func (uc *RetentionUsecase) Run(ctx context.Context, in RetentionOptions) (*RetentionReport, error) {
 	days := in.RetentionDays
-	if days <= 0 {
+	if days == 0 {
 		days = DefaultRetentionDays
 	}
-	if days > int(time.Duration(math.MaxInt64)/(24*time.Hour)) {
+	if days < 0 || days > int(time.Duration(math.MaxInt64)/(24*time.Hour)) {
 		return nil, Validation("retention-days 超出支持范围")
 	}
 	limit := in.Limit
-	if limit <= 0 || limit > 1000 {
+	if limit == 0 {
 		limit = 100
+	}
+	if limit < 1 || limit > 1000 {
+		return nil, Validation("limit 必须为 1-1000")
 	}
 	now := uc.Clock.Now().UTC()
 	cutoff := now.Add(-time.Duration(days) * (24 * time.Hour))
@@ -153,6 +156,9 @@ func (uc *RetentionUsecase) anonymize(ctx context.Context, userID int64, at, cut
 		if held {
 			return ErrPermissionDenied
 		}
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, userID, "", "account_anonymized", at); err != nil {
+			return err
+		}
 		for _, purge := range []func(context.Context, Tx, int64) error{
 			uc.repo.PurgeExternalIdentities,
 			uc.repo.PurgeSessions,
@@ -175,4 +181,72 @@ func (uc *RetentionUsecase) anonymize(ctx context.Context, userID int64, at, cut
 		return uc.emit(ctx, tx, "user", userID, 0, "user.anonymized", string(payload))
 	})
 	return changed && err == nil, err
+}
+
+type OIDCRetentionReport struct {
+	DryRun  bool      `json:"dry_run"`
+	Cutoff  time.Time `json:"cutoff"`
+	Records int64     `json:"records"`
+}
+
+func (uc *RetentionUsecase) CleanOIDC(ctx context.Context, in RetentionOptions) (*OIDCRetentionReport, error) {
+	if in.RetentionDays <= 0 || in.RetentionDays > int(time.Duration(math.MaxInt64)/(24*time.Hour)) || in.Limit < 1 || in.Limit > 1000 {
+		return nil, Validation("OIDC 清理参数无效")
+	}
+	report := &OIDCRetentionReport{DryRun: in.DryRun, Cutoff: uc.Clock.Now().UTC().Add(-time.Duration(in.RetentionDays) * 24 * time.Hour)}
+	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		n, err := uc.repo.ExpireOIDC(ctx, tx, report.Cutoff, in.Limit, in.DryRun)
+		if err != nil {
+			return ErrDependency
+		}
+		report.Records = n
+		if in.DryRun || n == 0 {
+			return nil
+		}
+		return uc.audit(ctx, tx, ActorContext{Actor: authorization.Actor{ServiceID: "retention-job"}}, "oidc.retention.cleanup", "oidc", "{}", string(mustJSON(report)), "{}", "expired OIDC records", "success")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
+type ExportRetentionReport struct {
+	DryRun     bool     `json:"dry_run"`
+	Candidates []string `json:"export_ids"`
+	Cleaned    int      `json:"cleaned"`
+	Failed     int      `json:"failed"`
+}
+
+func (uc *RetentionUsecase) CleanExports(ctx context.Context, limit int, dry bool) (*ExportRetentionReport, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, Validation("limit 必须为 1-1000")
+	}
+	now := uc.Clock.Now().UTC()
+	jobs, err := uc.repo.ExpiredExports(ctx, now, limit)
+	if err != nil {
+		return nil, ErrDependency
+	}
+	report := &ExportRetentionReport{DryRun: dry}
+	for _, j := range jobs {
+		report.Candidates = append(report.Candidates, itoa(j.ID))
+		if dry {
+			continue
+		}
+		var changed bool
+		err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+			var err error
+			changed, err = uc.repo.ExpireExport(ctx, tx, j, now, uc.ArtifactDir)
+			if err != nil || !changed {
+				return err
+			}
+			return uc.systemAudit(ctx, tx, "export.artifact.expired", j.ID, "expired export")
+		})
+		if err != nil {
+			report.Failed++
+		} else if changed {
+			report.Cleaned++
+		}
+	}
+	return report, nil
 }

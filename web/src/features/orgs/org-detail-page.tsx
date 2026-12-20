@@ -146,6 +146,7 @@ export function OrganizationDetailPage() {
             ) : null}
             {tab === 'audits' ? (
               <OrganizationAuditsTab
+                key={orgId}
                 orgId={orgId}
                 active={org.status === 'active'}
               />

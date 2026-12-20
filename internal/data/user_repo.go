@@ -363,3 +363,18 @@ func escapeLike(s string) string {
 	s = strings.ReplaceAll(s, "_", "!_")
 	return s
 }
+
+func (r *userRepo) GetMany(ctx context.Context, ids []int64) (map[int64]*biz.User, error) {
+	out := make(map[int64]*biz.User, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []userPO
+	if err := r.d.db.WithContext(ctx).Select("id,username,display_name,status,revision,identity_version,created_at,updated_at").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, p := range rows {
+		out[p.ID] = p.toBiz()
+	}
+	return out, nil
+}

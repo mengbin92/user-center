@@ -5,8 +5,8 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -53,9 +53,18 @@ func (uc *UserUsecase) Me(ctx context.Context, actor ActorContext) (*User, error
 	if err != nil {
 		return nil, ErrUserNotFound
 	}
-	roles, _ := uc.Users.RolesForUser(ctx, nil, u.ID)
-	u.Roles = roles
-	u.MFAEnabled = uc.HasSecondFactor(ctx, u.ID)
+	return uc.userFactors(ctx, u)
+}
+func (uc *UserUsecase) userFactors(ctx context.Context, u *User) (*User, error) {
+	var err error
+	u.Roles, err = uc.Users.RolesForUser(ctx, nil, u.ID)
+	if err != nil {
+		return nil, ErrDependency
+	}
+	u.MFAEnabled, err = uc.hasSecondFactorInTx(ctx, nil, u.ID)
+	if err != nil {
+		return nil, err
+	}
 	return u, nil
 }
 
@@ -128,9 +137,6 @@ func (uc *UserUsecase) ChangePassword(ctx context.Context, actor ActorContext, c
 	if err != nil {
 		return ErrDependency
 	}
-	if err := uc.clearStepUp(ctx, actor.Session); err != nil {
-		return err
-	}
 	now := uc.Clock.Now().UTC()
 	return uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		if err := uc.lockUserGeneration(ctx, tx, actor.User.ID, actor.Session.IdentityVersion); err != nil {
@@ -155,23 +161,8 @@ func (uc *UserUsecase) ChangePassword(ctx context.Context, actor ActorContext, c
 		if err := uc.RecordPasswordHistory(ctx, tx, actor.User.ID, hash, policy); err != nil {
 			return ErrDependency
 		}
-		version, err := uc.Users.BumpIdentityVersion(ctx, tx, actor.User.ID)
+		version, err := uc.refreshCredentialSessions(ctx, tx, actor)
 		if err != nil {
-			return err
-		}
-		rows, err := uc.Sessions.ListByUser(ctx, tx, actor.User.ID)
-		if err != nil {
-			return err
-		}
-		for _, s := range rows {
-			if s.ID == actor.Session.ID {
-				continue
-			}
-			if err := uc.Sessions.Revoke(ctx, tx, s.ID, &now); err != nil {
-				return err
-			}
-		}
-		if err := uc.Sessions.SetIdentityVersion(ctx, tx, actor.Session.ID, version); err != nil {
 			return err
 		}
 		if err := uc.audit(ctx, tx, actor, "credential.password.change", itoa(actor.User.ID), "{}", "{}", "{}", "self-service password change", "success"); err != nil {
@@ -343,7 +334,7 @@ func (uc *UserUsecase) ConfirmAdminEmailChange(ctx context.Context, actor ActorC
 		if err != nil {
 			return err
 		}
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, targetID, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, targetID, "", "admin_email_change", now); err != nil {
 			return err
 		}
 		if err := uc.Flows.Complete(ctx, tx, c.ID, "admin_email_change", targetID, "email"); err != nil {
@@ -419,12 +410,12 @@ func (uc *UserUsecase) SecurityEvents(ctx context.Context, actor ActorContext, p
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	items, _, err := uc.Events.ListByUser(ctx, nil, actor.User.ID, pageSize, itoa(int64(offset)))
+	items, more, err := uc.Events.ListByUser(ctx, nil, actor.User.ID, pageSize, itoa(int64(offset)))
 	if err != nil {
 		return nil, "", ErrDependency
 	}
 	next := ""
-	if len(items) == pageSize {
+	if more != "" {
 		next = EncodePageToken(offset+len(items), "self-events")
 	}
 	return items, next, nil
@@ -539,8 +530,9 @@ func (uc *UserUsecase) loadUserWithRoles(ctx context.Context, actor ActorContext
 	if err != nil {
 		return nil, ErrUserNotFound
 	}
-	u.Roles, _ = uc.Users.RolesForUser(ctx, nil, id)
-	u.MFAEnabled = uc.HasSecondFactor(ctx, u.ID)
+	if _, err = uc.userFactors(ctx, u); err != nil {
+		return nil, err
+	}
 	if d, derr := uc.Decide(ctx, actor, "identity.user.contact.read", id, false); derr != nil || !d.Allowed {
 		u.Email, u.EmailNormalized = "", ""
 	}
@@ -601,8 +593,8 @@ func (uc *UserUsecase) CreateUser(ctx context.Context, actor ActorContext, in Cr
 		}
 	}
 	roleIDs := []int64{member.ID}
-	if hash == "" && in.Email == "" {
-		return nil, Validation("未设置初始密码时必须提供激活邮箱")
+	if (hash == "" || in.SendActivation) && in.Email == "" {
+		return nil, Validation("发送激活邮件需要提供邮箱")
 	}
 	now := uc.Clock.Now().UTC()
 	// An account created without an initial password has no password age; leave
@@ -659,28 +651,36 @@ func (uc *UserUsecase) CreateUser(ctx context.Context, actor ActorContext, in Cr
 	if err != nil {
 		return nil, err
 	}
+	created.ActivationStatus = "not_requested"
 	if hash == "" || in.SendActivation {
-		uc.createActivation(ctx, created, actor)
+		result := "success"
+		created.ActivationStatus = "sent"
+		if err := uc.createActivation(ctx, created); err != nil {
+			created.ActivationStatus = "failed"
+			result = "failure"
+		}
+		auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := uc.audit(auditCtx, nil, actor, "identity.user.activation.send", itoa(created.ID), "{}", "{}", "{}", "account activation", result); err != nil {
+			slog.Error("activation audit unavailable", "user_id", created.ID)
+		}
 	}
-	created.Roles, _ = uc.Users.RolesForUser(ctx, nil, created.ID)
+	created.Roles = []RoleRef{{ID: member.ID, Code: member.Code, Name: member.Name}}
 	return created, nil
 }
 
-func (uc *UserUsecase) createActivation(ctx context.Context, user *User, actor ActorContext) {
-	if user.Email == "" {
-		return
-	}
+func (uc *UserUsecase) createActivation(ctx context.Context, user *User) error {
 	id, code, _, err := uc.storePasswordResetChallenge(ctx, user, uc.ActivationTTL)
 	if err != nil {
-		return
+		return err
 	}
 	link := uc.passwordResetLink(id, code)
 	body := fmt.Sprintf("你的账号已创建。请通过以下链接设置密码：\n\n%s\n\n链接 %d 分钟内有效。", link, int(uc.ActivationTTL.Minutes()))
 	if err := uc.Mail.Send(ctx, user.Email, "用户中心账号激活", body); err != nil {
 		_ = uc.Challenges.Delete(ctx, "password_reset", id)
-		return
+		return err
 	}
-	_ = uc.audit(ctx, nil, actor, "identity.user.activation.send", itoa(user.ID), "{}", "{}", "{}", "account activation", "success")
+	return nil
 }
 
 func (uc *UserUsecase) UpdateUser(ctx context.Context, actor ActorContext, id int64, in UpdateUserInput) (*User, error) {
@@ -796,7 +796,7 @@ func (uc *UserUsecase) SetStatus(ctx context.Context, actor ActorContext, id int
 			return err
 		}
 		if status == UserStatusDisabled {
-			if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+			if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "account_disabled", now); err != nil {
 				return err
 			}
 		}
@@ -868,7 +868,7 @@ func (uc *UserUsecase) Archive(ctx context.Context, actor ActorContext, id int64
 		if err != nil {
 			return err
 		}
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "account_archived", now); err != nil {
 			return err
 		}
 		if err := uc.audit(ctx, tx, actor, "identity.user.archive", itoa(id), before, u.Status, "{}", reason, "success"); err != nil {
@@ -931,18 +931,18 @@ func (uc *UserUsecase) ResetMFA(ctx context.Context, actor ActorContext, id int6
 		if _, err := uc.managementTarget(ctx, tx, actor, id, true); err != nil {
 			return err
 		}
-		if err := uc.MFA.Delete(ctx, tx, id); err != nil {
+		if err := uc.resetSecondFactors(ctx, tx, id); err != nil {
 			return err
 		}
 		now := uc.Clock.Now().UTC()
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "mfa_reset", now); err != nil {
 			return err
 		}
 		version, err := uc.Users.BumpIdentityVersion(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if err := uc.audit(ctx, tx, actor, "identity.user.mfa.reset", itoa(id), "{}", "{}", "{}", reason, "success"); err != nil {
+		if err := uc.audit(ctx, tx, actor, "identity.user.mfa.reset", itoa(id), "{}", resetMFAAfter, "{}", reason, "success"); err != nil {
 			return err
 		}
 		payload, _ := jsonx.Marshal(map[string]any{"user_id": id, "mfa_enabled": false, "identity_version": version})
@@ -972,13 +972,18 @@ func (uc *UserUsecase) RevokeUserSessions(ctx context.Context, actor ActorContex
 		if _, err := uc.managementTarget(ctx, tx, actor, id, true); err != nil {
 			return err
 		}
+		var n int
+		var err error
 		if all {
-			if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+			if n, err = uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "admin_session_revoke", now); err != nil {
 				return err
 			}
 		} else {
+			slices.Sort(ids)
+			ids = slices.Compact(ids)
+			targets := make([]*Session, 0, len(ids))
 			for _, sid := range ids {
-				s, err := uc.Sessions.Get(ctx, tx, sid)
+				s, err := uc.Sessions.GetByIDForUpdate(ctx, tx, sid)
 				if errors.Is(err, ErrResourceNotFound) {
 					continue
 				}
@@ -988,13 +993,17 @@ func (uc *UserUsecase) RevokeUserSessions(ctx context.Context, actor ActorContex
 				if s.UserID != id {
 					return ErrPermissionDenied
 				}
-				if err := uc.Sessions.Revoke(ctx, tx, sid, &now); err != nil {
-					return err
-				}
+				targets = append(targets, s)
+			}
+			if n, err = uc.revokeSessionsInTx(ctx, tx, id, targets, "admin_session_revoke", now); err != nil {
+				return err
 			}
 		}
 		if err := uc.audit(ctx, tx, actor, "identity.user.sessions.revoke", itoa(id), "{}", "{}", "{}", reason, "success"); err != nil {
 			return err
+		}
+		if n == 0 {
+			return nil
 		}
 		payload, _ := jsonx.Marshal(map[string]any{"user_id": id, "revoke_all": all})
 		return uc.emit(ctx, tx, "user", id, 0, "session.revoked", string(payload))
@@ -1009,7 +1018,7 @@ func (uc *UserUsecase) EffectivePermissions(ctx context.Context, actor ActorCont
 }
 
 func (uc *UserUsecase) ExportUsers(ctx context.Context, actor ActorContext, keyword, status string, fields []string, roleID int64, mfa *bool, reason string) (*ExportJob, error) {
-	filter, _, err := uc.listUserFilter(ctx, actor, "identity.user.export", UserFilter{Keyword: keyword, Status: status, RoleID: roleID, MFA: mfa, Limit: 100000})
+	filter, facts, err := uc.listUserFilter(ctx, actor, "identity.user.export", UserFilter{Keyword: keyword, Status: status, RoleID: roleID, MFA: mfa, Limit: 500})
 	if err != nil {
 		return nil, err
 	}
@@ -1026,76 +1035,27 @@ func (uc *UserUsecase) ExportUsers(ctx context.Context, actor ActorContext, keyw
 			return nil, Validation("不支持的导出字段: " + f)
 		}
 	}
-	users, _, err := uc.Users.List(ctx, nil, filter)
-	if err != nil {
-		return nil, ErrDependency
-	}
 	job := &ExportJob{
 		Kind: "users", ActorUserID: actor.User.ID, ActorSessionID: actor.Session.ID,
 		ScopeSnapshot: snapshot, RequestedFields: fields, Status: ExportPending,
 		CreatedAt: uc.Clock.Now().UTC(), ExpiresAt: uc.Clock.Now().Add(24 * time.Hour),
 		ArtifactName: uc.IDs.NewID() + ".csv",
 	}
-	path := filepath.Join(uc.ArtifactDir, job.ArtifactName)
-	keepArtifact := false
-	defer func() {
-		if !keepArtifact {
-			_ = os.Remove(path)
-		}
-	}()
-	if err := os.MkdirAll(uc.ArtifactDir, 0o750); err != nil {
-		return nil, ErrDependency
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := uc.newExportFile(job.ArtifactName)
 	if err != nil {
 		return nil, ErrDependency
 	}
+	keepArtifact := false
+	defer func() {
+		if !keepArtifact {
+			_ = os.Remove(f.Name())
+		}
+	}()
 	w := csv.NewWriter(f)
 	_ = w.Write(fields)
-	for _, u := range users {
-		d, derr := uc.Decide(ctx, actor, "identity.user.export", u.ID, false)
-		if derr != nil {
-			_ = f.Close()
-			return nil, ErrAuthorizationDown
-		}
-		if !d.Allowed {
-			continue
-		}
-		if slices.Contains(fields, "email") || slices.Contains(fields, "email_verified") {
-			if _, err := uc.Authorize(ctx, actor, "identity.user.contact.read", u.ID, false); err != nil {
-				_ = f.Close()
-				return nil, err
-			}
-		}
-		roles, _ := uc.Users.RolesForUser(ctx, nil, u.ID)
-		row := make([]string, 0, len(fields))
-		for _, field := range fields {
-			switch field {
-			case "id":
-				row = append(row, itoa(u.ID))
-			case "username":
-				row = append(row, u.Username)
-			case "display_name":
-				row = append(row, u.DisplayName)
-			case "email":
-				row = append(row, u.Email)
-			case "email_verified":
-				row = append(row, fmt.Sprint(u.EmailVerified))
-			case "status":
-				row = append(row, u.Status)
-			case "mfa_enabled":
-				row = append(row, fmt.Sprint(u.MFAEnabled))
-			case "created_at":
-				row = append(row, u.CreatedAt.Format(time.RFC3339))
-			case "roles":
-				codes := make([]string, 0, len(roles))
-				for _, r := range roles {
-					codes = append(codes, r.Code)
-				}
-				row = append(row, strings.Join(codes, "|"))
-			}
-		}
-		_ = w.Write(csvSafeRow(row))
+	if err := uc.writeUserRows(ctx, actor, filter, facts, fields, w); err != nil {
+		_ = f.Close()
+		return nil, err
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
@@ -1109,6 +1069,9 @@ func (uc *UserUsecase) ExportUsers(ctx context.Context, actor ActorContext, keyw
 	var saved *ExportJob
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		var err error
+		if err := uc.checkExportCommit(ctx, tx, actor, job, facts.PolicyRevision); err != nil {
+			return err
+		}
 		saved, err = uc.Exports.Create(ctx, tx, job)
 		if err != nil {
 			return err
@@ -1149,12 +1112,12 @@ func (uc *UserUsecase) ListExports(ctx context.Context, actor ActorContext, page
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	items, _, err := uc.Exports.ListByActor(ctx, actor.User.ID, pageSize, itoa(int64(offset)))
+	items, more, err := uc.Exports.ListByActor(ctx, actor.User.ID, pageSize, itoa(int64(offset)))
 	if err != nil {
 		return nil, "", ErrDependency
 	}
 	next := ""
-	if len(items) == pageSize {
+	if more != "" {
 		next = EncodePageToken(offset+len(items), "exports")
 	}
 	return items, next, nil
@@ -1196,4 +1159,82 @@ func (uc *UserUsecase) ensureNotLastRootTx(ctx context.Context, tx Tx, targetID 
 func mustJSON(v any) []byte {
 	b, _ := jsonx.Marshal(v)
 	return b
+}
+
+func (uc *UserUsecase) writeUserRows(ctx context.Context, actor ActorContext, filter UserFilter, facts *AuthzFacts, fields []string, w *csv.Writer) error {
+	withRoles := slices.Contains(fields, "roles")
+	contact := slices.Contains(fields, "email") || slices.Contains(fields, "email_verified")
+	for {
+		users, total, err := uc.Users.List(ctx, nil, filter)
+		if err != nil {
+			return ErrDependency
+		}
+		if total > maxExportRows {
+			return Validation("导出超过 100000 行，请缩小筛选范围")
+		}
+		var roles map[int64][]RoleRef
+		if withRoles {
+			ids := make([]int64, 0, len(users))
+			for _, u := range users {
+				ids = append(ids, u.ID)
+			}
+			roles, err = uc.Users.RolesForUsers(ctx, nil, ids)
+			if err != nil {
+				return ErrDependency
+			}
+		}
+		for _, u := range users {
+			d, err := uc.decideWithFacts(ctx, facts, actor, "identity.user.export", u.ID, false)
+			if err != nil {
+				return ErrAuthorizationDown
+			}
+			if !d.Allowed {
+				continue
+			}
+			if contact {
+				d, err := uc.decideWithFacts(ctx, facts, actor, "identity.user.contact.read", u.ID, false)
+				if err != nil {
+					return ErrAuthorizationDown
+				}
+				if !d.Allowed {
+					return ErrPermissionDenied
+				}
+			}
+			row := make([]string, 0, len(fields))
+			for _, field := range fields {
+				switch field {
+				case "id":
+					row = append(row, itoa(u.ID))
+				case "username":
+					row = append(row, u.Username)
+				case "display_name":
+					row = append(row, u.DisplayName)
+				case "email":
+					row = append(row, u.Email)
+				case "email_verified":
+					row = append(row, fmt.Sprint(u.EmailVerified))
+				case "status":
+					row = append(row, u.Status)
+				case "mfa_enabled":
+					row = append(row, fmt.Sprint(u.MFAEnabled))
+				case "created_at":
+					row = append(row, u.CreatedAt.Format(time.RFC3339))
+				case "roles":
+					codes := make([]string, 0, len(roles[u.ID]))
+					for _, r := range roles[u.ID] {
+						codes = append(codes, r.Code)
+					}
+					row = append(row, strings.Join(codes, "|"))
+				}
+			}
+			if err := w.Write(csvSafeRow(row)); err != nil {
+				return ErrDependency
+			}
+		}
+
+		filter.Offset += len(users)
+		if len(users) == 0 || int64(filter.Offset) >= total {
+			return nil
+		}
+	}
 }

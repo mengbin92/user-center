@@ -3,8 +3,8 @@ package data
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
-	"sort"
 	"strconv"
 	"time"
 
@@ -31,12 +31,8 @@ func (r *auditRepo) Append(ctx context.Context, tx biz.Tx, e *biz.AuditEvent) er
 	if p.OccurredAt.IsZero() {
 		p.OccurredAt = time.Now().UTC()
 	}
-	// Tenant audit rows live in the organization's own schema. The event
-	// carries the tenant, so the write is routed even when the caller's
-	// context is platform-scoped (for example a worker).
-	if p.OrganizationID > 0 {
-		ctx = tenant.With(ctx, p.OrganizationID)
-	}
+	// The event owns its audit scope, including platform events emitted by tenant workers.
+	ctx = tenant.With(ctx, p.OrganizationID)
 	return r.d.tenantOr(ctx, tx).WithContext(ctx).Create(p).Error
 }
 
@@ -54,44 +50,65 @@ func (r *auditRepo) List(ctx context.Context, tx biz.Tx, f biz.AuditFilter) ([]*
 // Pagination happens after the merge because each schema has its own ordering;
 // doing it per schema would return the wrong slice.
 func (r *auditRepo) listAcrossTenants(ctx context.Context, tx biz.Tx, f biz.AuditFilter) ([]*biz.AuditEvent, int64, error) {
-	ids, err := r.d.TenantOrganizationIDs(ctx)
+	ids, err := r.d.tenantOrganizationIDs(ctx, tx)
 	if err != nil {
 		return nil, 0, err
 	}
-	noPage := f
-	noPage.Offset, noPage.Limit, noPage.OrganizationID = 0, 0, 0
-	platform, total, err := r.listOne(ctx, tx, noPage)
+	// Rows below the requested page in one schema cannot enter the global page.
+	perSchema := f
+	perSchema.Offset = 0
+	if f.Limit > 0 {
+		perSchema.Limit = min(f.Offset, math.MaxInt-f.Limit) + f.Limit
+	}
+	all, total, err := r.listOne(tenant.With(ctx, 0), tx, perSchema)
 	if err != nil {
 		return nil, 0, err
 	}
-	all := platform
 	for _, orgID := range ids {
-		items, n, err := r.listOne(tenant.With(ctx, orgID), tx, noPage)
+		items, n, err := r.listOne(tenant.With(ctx, orgID), tx, perSchema)
 		if err != nil {
 			return nil, 0, err
 		}
 		total += n
-		all = append(all, items...)
-	}
-	sort.Slice(all, func(i, j int) bool {
-		if all[i].OccurredAt.Equal(all[j].OccurredAt) {
-			return all[i].EventID > all[j].EventID
+		if len(items) == 0 {
+			continue
 		}
-		return all[i].OccurredAt.After(all[j].OccurredAt)
-	})
-	start := f.Offset
-	if start > len(all) {
-		start = len(all)
+		all = mergeAuditPage(all, items, perSchema.Limit)
 	}
-	end := len(all)
-	if f.Limit > 0 && start+f.Limit < end {
-		end = start + f.Limit
+	return all[min(f.Offset, len(all)):], total, nil
+}
+
+// Both inputs already follow the SQL order (occurred_at DESC, event_id DESC).
+func mergeAuditPage(a, b []*biz.AuditEvent, limit int) []*biz.AuditEvent {
+	size := len(a) + len(b)
+	if limit > 0 {
+		size = min(size, limit)
 	}
-	return all[start:end], total, nil
+	page := make([]*biz.AuditEvent, 0, size)
+	for len(a) > 0 && len(b) > 0 && len(page) < size {
+		order := a[0].OccurredAt.Compare(b[0].OccurredAt)
+		if order > 0 || order == 0 && a[0].EventID > b[0].EventID {
+			page, a = append(page, a[0]), a[1:]
+		} else {
+			page, b = append(page, b[0]), b[1:]
+		}
+	}
+	page = append(page, a[:min(len(a), size-len(page))]...)
+	return append(page, b[:min(len(b), size-len(page))]...)
+}
+
+func (r *auditRepo) events(ctx context.Context, tx biz.Tx) *gorm.DB {
+	db := r.d.tenantOr(ctx, tx).WithContext(ctx).Model(&auditEventPO{})
+	if r.d.IsolationEnabled() && tenant.From(ctx) == 0 {
+		// Cutover can retain platform copies. Only a registered tenant's own
+		// schema is authoritative; unmigrated archives still live here.
+		db = db.Where("organization_id NOT IN (SELECT organization_id FROM tenant_schemas WHERE status = ?)", "ready")
+	}
+	return db
 }
 
 func (r *auditRepo) listOne(ctx context.Context, tx biz.Tx, f biz.AuditFilter) ([]*biz.AuditEvent, int64, error) {
-	db := r.d.tenantOr(ctx, tx).WithContext(ctx).Model(&auditEventPO{})
+	db := r.events(ctx, tx)
 	if f.Action != "" {
 		db = db.Where("action = ?", f.Action)
 	}
@@ -126,34 +143,50 @@ func (r *auditRepo) listOne(ctx context.Context, tx biz.Tx, f biz.AuditFilter) (
 		return nil, 0, err
 	}
 	out := make([]*biz.AuditEvent, 0, len(rows))
-	for _, p := range rows {
-		out = append(out, &biz.AuditEvent{
-			EventID: p.EventID, ActorUserID: p.ActorUserID, ActorServiceID: p.ActorServiceID,
-			ActorSessionID: p.ActorSessionID, Action: p.Action, Target: p.Target,
-			Before: p.BeforeData, After: p.AfterData, Diff: p.Diff, Result: p.Result,
-			Reason: p.Reason, RequestID: p.RequestID, Versions: p.Versions,
-			OccurredAt: p.OccurredAt.UTC(), OrganizationID: p.OrganizationID,
-		})
+	for i := range rows {
+		out = append(out, auditToBiz(&rows[i]))
 	}
 	return out, total, nil
 }
 
 func (r *auditRepo) Get(ctx context.Context, tx biz.Tx, id string) (*biz.AuditEvent, error) {
+	event, err := r.getOne(ctx, tx, id)
+	if !errors.Is(err, biz.ErrResourceNotFound) || !r.d.IsolationEnabled() || tenant.From(ctx) > 0 {
+		return event, err
+	}
+	ids, err := r.d.tenantOrganizationIDs(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	for _, orgID := range ids {
+		event, err := r.getOne(tenant.With(ctx, orgID), tx, id)
+		if !errors.Is(err, biz.ErrResourceNotFound) {
+			return event, err
+		}
+	}
+	return nil, biz.ErrResourceNotFound
+}
+
+func (r *auditRepo) getOne(ctx context.Context, tx biz.Tx, id string) (*biz.AuditEvent, error) {
 	var p auditEventPO
-	err := r.d.dbOr(tx).WithContext(ctx).Where("event_id = ?", id).First(&p).Error
+	err := r.events(ctx, tx).Where("event_id = ?", id).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrResourceNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	return auditToBiz(&p), nil
+}
+
+func auditToBiz(p *auditEventPO) *biz.AuditEvent {
 	return &biz.AuditEvent{
 		EventID: p.EventID, ActorUserID: p.ActorUserID, ActorServiceID: p.ActorServiceID,
 		ActorSessionID: p.ActorSessionID, Action: p.Action, Target: p.Target,
 		Before: p.BeforeData, After: p.AfterData, Diff: p.Diff, Result: p.Result,
 		Reason: p.Reason, RequestID: p.RequestID, Versions: p.Versions,
 		OccurredAt: p.OccurredAt.UTC(), OrganizationID: p.OrganizationID,
-	}, nil
+	}
 }
 
 type outboxRepo struct{ d *Data }
@@ -161,40 +194,121 @@ type outboxRepo struct{ d *Data }
 func NewOutboxRepo(d *Data) biz.OutboxRepo { return &outboxRepo{d: d} }
 
 func (r *outboxRepo) Append(ctx context.Context, tx biz.Tx, e *biz.Event) error {
+	// Child objects have independent revisions. Serialize the envelope sequence
+	// on the organization row without invalidating the UI's edit revision.
+	db := r.d.dbOr(tx).WithContext(ctx)
+	if e.AggregateType == "organization" {
+		if tx == nil {
+			return r.d.InTx(ctx, func(ctx context.Context, tx biz.Tx) error { return r.Append(ctx, tx, e) })
+		}
+		res := db.Model(&organizationPO{}).Where("id = ?", e.AggregateID).UpdateColumn("event_revision", gorm.Expr("event_revision + 1"))
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return biz.ErrResourceNotFound
+		}
+		if err := db.Model(&organizationPO{}).Select("event_revision").Where("id = ?", e.AggregateID).Row().Scan(&e.AggregateRevision); err != nil {
+			return err
+		}
+	}
 	p := &outboxEventPO{
 		EventID: e.EventID, AggregateType: e.AggregateType, AggregateID: e.AggregateID,
 		AggregateRevision: e.AggregateRevision, EventType: e.EventType,
-		SchemaVersion: e.SchemaVersion, Payload: e.Payload, CreatedAt: e.OccurredAt,
+		SchemaVersion: e.SchemaVersion, Payload: e.Payload,
+		TargetClientID: e.TargetClientID, TargetServiceOwner: e.TargetServiceOwner,
+		CreatedAt: e.OccurredAt,
 	}
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now().UTC()
 	}
-	return r.d.dbOr(tx).WithContext(ctx).Create(p).Error
+	return db.Create(p).Error
+}
+
+func eventToBiz(p *outboxEventPO) *biz.Event {
+	return &biz.Event{
+		EventID: p.EventID, AggregateType: p.AggregateType, AggregateID: p.AggregateID,
+		AggregateRevision: p.AggregateRevision, EventType: p.EventType,
+		SchemaVersion: p.SchemaVersion, Payload: p.Payload,
+		TargetClientID: p.TargetClientID, TargetServiceOwner: p.TargetServiceOwner,
+		OccurredAt: p.CreatedAt.UTC(),
+	}
+}
+
+func (r *outboxRepo) GetEvent(ctx context.Context, tx biz.Tx, eventID string) (*biz.Event, error) {
+	var p outboxEventPO
+	err := r.d.dbOr(tx).WithContext(ctx).Where("event_id = ?", eventID).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, biz.ErrResourceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return eventToBiz(&p), nil
 }
 
 func (r *outboxRepo) PendingEventsForClient(ctx context.Context, tx biz.Tx, client *biz.IntegrationClient, limit int) ([]*biz.Event, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	var rows []outboxEventPO
-	query := r.d.dbOr(tx).WithContext(ctx).Model(&outboxEventPO{}).
-		Where("created_at >= ?", client.CreatedAt).
-		Where("NOT EXISTS (SELECT 1 FROM event_deliveries d WHERE d.event_id = event_outbox.event_id AND d.subscriber_id = ?)", client.ClientID)
-	if !slices.Contains(client.EventSubscriptions, "*") {
-		query = query.Where("event_type IN ?", client.EventSubscriptions)
-	}
-	if err := query.Order("created_at ASC, event_id ASC").Limit(limit).Find(&rows).Error; err != nil {
+	client, err := NewIntegrationClientRepo(r.d).GetByClientID(ctx, tx, client.ClientID)
+	if err != nil {
 		return nil, err
 	}
-	out := make([]*biz.Event, 0, len(rows))
-	for _, p := range rows {
-		out = append(out, &biz.Event{
-			EventID: p.EventID, AggregateType: p.AggregateType, AggregateID: p.AggregateID,
-			AggregateRevision: p.AggregateRevision, EventType: p.EventType,
-			SchemaVersion: p.SchemaVersion, Payload: p.Payload, OccurredAt: p.CreatedAt.UTC(),
-		})
+	if !client.ActiveAt(time.Now()) || len(client.EventSubscriptions) == 0 {
+		return nil, nil
 	}
-	return out, nil
+
+	db := r.d.dbOr(tx).WithContext(ctx)
+	ordinary := db.Where("e.target_client_id = '' AND e.target_service_owner = '' AND e.event_type <> ? AND (e.event_type <> ? OR e.schema_version = 1)", biz.EventOIDCGrantRevoked, biz.EventSessionRevoked)
+	if !slices.Contains(client.EventSubscriptions, "*") {
+		ordinary = ordinary.Where("e.event_type IN ?", client.EventSubscriptions)
+	}
+	allowed := db.Where(ordinary)
+	if len(client.OIDCClientIDs) > 0 && client.ServiceOwner != "" {
+		scoped := db.Where("e.target_client_id IN ? AND e.target_service_owner = ? AND o.service_owner = e.target_service_owner", client.OIDCClientIDs, client.ServiceOwner)
+		if slices.Contains(client.EventSubscriptions, "session.revoked@2") {
+			allowed = allowed.Or(db.Where(scoped).Where("e.event_type = ? AND e.schema_version = 2", biz.EventSessionRevoked))
+		}
+		if slices.Contains(client.EventSubscriptions, biz.EventOIDCGrantRevoked) || slices.Contains(client.EventSubscriptions, "oidc.grant.revoked@1") {
+			allowed = allowed.Or(db.Where(scoped).Where("e.event_type = ? AND e.schema_version = 1", biz.EventOIDCGrantRevoked))
+		}
+	}
+	query := db.Table("event_outbox AS e").Select("e.*, o.service_owner AS current_owner, o.client_id AS current_id").
+		Joins("LEFT JOIN oidc_clients AS o ON o.client_id = e.target_client_id").
+		Where("e.created_at >= ?", client.CreatedAt).Where(allowed).
+		Where("NOT EXISTS (SELECT 1 FROM event_deliveries d WHERE d.event_id = e.event_id AND d.subscriber_id = ?)", client.ClientID).
+		Order("e.created_at, e.event_id").Limit(limit).Session(&gorm.Session{})
+	type eventRow struct {
+		Event        outboxEventPO `gorm:"embedded"`
+		CurrentOwner string
+		CurrentID    string
+	}
+	out := make([]*biz.Event, 0, limit)
+	// Keep paging if the MySQL collation matched a case variant.
+	page := query
+	for {
+		var rows []eventRow
+		if err := page.Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			p := row.Event
+			if p.TargetClientID != row.CurrentID || p.TargetServiceOwner != row.CurrentOwner ||
+				!client.Subscribes(p.EventType, p.SchemaVersion, p.TargetClientID, p.TargetServiceOwner) {
+				continue
+			}
+			out = append(out, eventToBiz(&p))
+			if len(out) == limit {
+				return out, nil
+			}
+		}
+		if len(rows) < limit {
+			return out, nil
+		}
+		last := rows[len(rows)-1].Event
+		page = query.Where("(e.created_at, e.event_id) > (?, ?)", last.CreatedAt, last.EventID)
+	}
 }
 
 func (r *outboxRepo) EnsureDelivery(ctx context.Context, tx biz.Tx, eventID, subscriberID string, next time.Time) error {
@@ -220,51 +334,63 @@ func (r *outboxRepo) DueDeliveries(ctx context.Context, tx biz.Tx, now time.Time
 		AggregateRevision  uint64
 		SchemaVersion      int
 		Payload            string
+		TargetClientID     string
+		TargetServiceOwner string
 		OccurredAt         time.Time
 		CallbackURL        string
 		EventSubscriptions string
+		CurrentOwner       string
+		CurrentID          string
+		OIDCClientIDs      string `gorm:"column:oidc_client_ids"`
+		ServiceOwner       string
 	}
-	var rows []row
-	err := r.d.dbOr(tx).WithContext(ctx).Table("event_deliveries AS d").
-		Select("d.event_id, d.subscriber_id, d.status, d.attempts, d.next_retry_at, d.last_error, e.event_type, e.aggregate_type, e.aggregate_id, e.aggregate_revision, e.schema_version, e.payload, e.created_at AS occurred_at, c.callback_url, c.event_subscriptions").
+	query := r.d.dbOr(tx).WithContext(ctx).Table("event_deliveries AS d").
+		Select("d.event_id, d.subscriber_id, d.status, d.attempts, d.next_retry_at, d.last_error, e.event_type, e.aggregate_type, e.aggregate_id, e.aggregate_revision, e.schema_version, e.payload, e.target_client_id, e.target_service_owner, e.created_at AS occurred_at, c.callback_url, c.event_subscriptions, c.oidc_client_ids, c.service_owner, o.service_owner AS current_owner, o.client_id AS current_id").
 		Joins("JOIN event_outbox AS e ON e.event_id = d.event_id").
+		Joins("LEFT JOIN oidc_clients AS o ON o.client_id = e.target_client_id").
 		Joins("JOIN integration_clients AS c ON c.client_id = d.subscriber_id AND c.status = 'active' AND (c.expires_at IS NULL OR c.expires_at > ?)", now).
 		Where("d.status IN ? AND d.next_retry_at <= ?", []string{"pending", "retrying", "delivering"}, now).
-		Order("d.next_retry_at").Limit(limit).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*biz.Delivery, 0, len(rows))
-	for _, x := range rows {
-		var subscriptions []string
-		if err := jsonx.Unmarshal([]byte(x.EventSubscriptions), &subscriptions); err != nil {
-			return nil, biz.ErrDependency
+		Order("d.next_retry_at, d.event_id, d.subscriber_id").Session(&gorm.Session{})
+	out := make([]*biz.Delivery, 0, limit)
+	// A cancelled subscription or a lost claim is not an empty queue.
+	for len(out) < limit {
+		var rows []row
+		if err := query.Limit(limit - len(out)).Scan(&rows).Error; err != nil {
+			return nil, err
 		}
-		if !slices.Contains(subscriptions, "*") && !slices.Contains(subscriptions, x.EventType) {
-			if err := r.d.dbOr(tx).WithContext(ctx).Model(&deliveryPO{}).
-				Where("event_id = ? AND subscriber_id = ? AND status IN ? AND next_retry_at <= ?", x.EventID, x.SubscriberID, []string{"pending", "retrying", "delivering"}, now).
-				Update("status", "cancelled").Error; err != nil {
-				return nil, err
+		if len(rows) == 0 {
+			break
+		}
+		for _, x := range rows {
+			client := biz.IntegrationClient{ServiceOwner: x.ServiceOwner, EventSubscriptions: integrationList(x.EventSubscriptions), OIDCClientIDs: integrationList(x.OIDCClientIDs)}
+			if x.TargetClientID != x.CurrentID || x.TargetServiceOwner != x.CurrentOwner ||
+				!client.Subscribes(x.EventType, x.SchemaVersion, x.TargetClientID, x.TargetServiceOwner) {
+				if err := r.d.dbOr(tx).WithContext(ctx).Model(&deliveryPO{}).
+					Where("event_id = ? AND subscriber_id = ? AND status IN ? AND next_retry_at <= ?", x.EventID, x.SubscriberID, []string{"pending", "retrying", "delivering"}, now).
+					Update("status", "cancelled").Error; err != nil {
+					return nil, err
+				}
+				continue
 			}
-			continue
+			claim := r.d.dbOr(tx).WithContext(ctx).Model(&deliveryPO{}).
+				Where("event_id = ? AND subscriber_id = ? AND status IN ? AND next_retry_at <= ?", x.EventID, x.SubscriberID, []string{"pending", "retrying", "delivering"}, now).
+				Updates(map[string]any{"status": "delivering", "next_retry_at": now.Add(time.Minute), "attempts": gorm.Expr("attempts + 1")})
+			if claim.Error != nil {
+				return nil, claim.Error
+			}
+			if claim.RowsAffected == 0 {
+				continue
+			}
+			x.Attempts++
+			out = append(out, &biz.Delivery{
+				EventID: x.EventID, EventType: x.EventType, SubscriberID: x.SubscriberID,
+				Status: x.Status, Attempts: x.Attempts, NextRetryAt: x.NextRetryAt.UTC(),
+				LastError: x.LastError, Payload: x.Payload, AggregateType: x.AggregateType,
+				AggregateID: x.AggregateID, AggregateRevision: x.AggregateRevision, SchemaVersion: x.SchemaVersion,
+				TargetClientID: x.TargetClientID, TargetServiceOwner: x.TargetServiceOwner,
+				OccurredAt: x.OccurredAt.UTC(), CallbackURL: x.CallbackURL,
+			})
 		}
-		claim := r.d.dbOr(tx).WithContext(ctx).Model(&deliveryPO{}).
-			Where("event_id = ? AND subscriber_id = ? AND status IN ? AND next_retry_at <= ?", x.EventID, x.SubscriberID, []string{"pending", "retrying", "delivering"}, now).
-			Updates(map[string]any{"status": "delivering", "next_retry_at": now.Add(time.Minute), "attempts": gorm.Expr("attempts + 1")})
-		if claim.Error != nil {
-			return nil, claim.Error
-		}
-		if claim.RowsAffected == 0 {
-			continue
-		}
-		x.Attempts++
-		out = append(out, &biz.Delivery{
-			EventID: x.EventID, EventType: x.EventType, SubscriberID: x.SubscriberID,
-			Status: x.Status, Attempts: x.Attempts, NextRetryAt: x.NextRetryAt.UTC(),
-			LastError: x.LastError, Payload: x.Payload, AggregateType: x.AggregateType,
-			AggregateID: x.AggregateID, AggregateRevision: x.AggregateRevision, SchemaVersion: x.SchemaVersion,
-			OccurredAt: x.OccurredAt.UTC(), CallbackURL: x.CallbackURL,
-		})
 	}
 	return out, nil
 }
@@ -320,15 +446,15 @@ func (r *outboxRepo) MarkRetry(ctx context.Context, delivery *biz.Delivery, at t
 		Updates(map[string]any{"status": "retrying", "next_retry_at": at, "last_error": lastError}).Error
 }
 
-func (r *outboxRepo) RetryDelivery(ctx context.Context, tx biz.Tx, eventID, subscriberID string) error {
+func (r *outboxRepo) RetryDelivery(ctx context.Context, tx biz.Tx, eventID, subscriberID string, expected uint64) error {
 	res := r.d.dbOr(tx).WithContext(ctx).Model(&deliveryPO{}).
-		Where("event_id = ? AND subscriber_id = ?", eventID, subscriberID).
+		Where("event_id = ? AND subscriber_id = ? AND status = ? AND attempts = ?", eventID, subscriberID, "retrying", expected).
 		Updates(map[string]any{"status": "pending", "next_retry_at": time.Now().UTC(), "last_error": ""})
 	if res.Error != nil {
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return biz.ErrResourceNotFound
+		return biz.ConflictCode("DELIVERY_NOT_RETRYABLE", "投递状态已变化，请刷新后重试")
 	}
 	return nil
 }
@@ -527,16 +653,17 @@ func (r *exportRepo) Get(ctx context.Context, id int64) (*biz.ExportJob, error) 
 func (r *exportRepo) ListByActor(ctx context.Context, actorID int64, limit int, offsetRaw string) ([]*biz.ExportJob, string, error) {
 	offset, _ := strconv.Atoi(offsetRaw)
 	var rows []exportJobPO
-	if err := r.d.db.WithContext(ctx).Where("actor_user_id = ?", actorID).Order("id DESC").Offset(offset).Limit(limit).Find(&rows).Error; err != nil {
+	if err := r.d.db.WithContext(ctx).Where("actor_user_id = ?", actorID).Order("id DESC").Offset(offset).Limit(limit + 1).Find(&rows).Error; err != nil {
 		return nil, "", err
+	}
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = strconv.Itoa(offset + limit)
 	}
 	out := make([]*biz.ExportJob, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, exportToBiz(p))
-	}
-	next := ""
-	if len(rows) == limit {
-		next = strconv.Itoa(offset + limit)
 	}
 	return out, next, nil
 }

@@ -155,13 +155,13 @@ func newHarnessFor(t *testing.T, dataConf *conf.Data, opts ...harnessOption) *ha
 	audit := biz.NewAuditUsecase(svc)
 	settings := biz.NewSettingsUsecase(svc)
 	integration := biz.NewIntegrationUsecase(svc)
-	integrationAdmin := biz.NewIntegrationAdminUsecase(svc)
+	integrationAdmin := biz.NewIntegrationAdminUsecase(svc, data.NewWebhookSender())
 	oidcAdmin := service.NewOIDCAdminService(biz.NewOIDCUsecase(svc))
 	organizations := service.NewOrganizationService(biz.NewOrganizationUsecase(svc), biz.NewOrgIAMUsecase(svc))
 	scimUC := biz.NewSCIMUsecase(svc, data.NewSCIMRepo(d))
 	scim := service.NewSCIMService(scimUC)
 	directory := service.NewDirectoryAdminService(
-		biz.NewDirectoryUsecase(svc, data.NewDirectoryRepo(d), biz.NewDirectoryConnectors(), scimUC))
+		biz.NewDirectoryUsecase(svc, data.NewDirectoryRepo(d), data.NewDirectoryConnectors(), scimUC))
 
 	_, err = svc.BootstrapRoot(context.Background(), "root", "root@example.com", "ChangeMe-12345")
 	if err != nil && dataConf.Database.Driver == "mysql" {
@@ -721,7 +721,7 @@ func TestIntegrationClientAndOutboxDelivery(t *testing.T) {
 	}, "", true)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	admin := biz.NewIntegrationAdminUsecase(h.svc)
+	admin := biz.NewIntegrationAdminUsecase(h.svc, data.NewWebhookSender())
 	require.NoError(t, admin.Dispatch(context.Background()))
 	require.Equal(t, 1, received)
 	require.NotEmpty(t, signature)

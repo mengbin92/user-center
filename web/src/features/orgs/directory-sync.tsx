@@ -10,7 +10,6 @@ import { QueryBoundary } from '../../components/query-state'
 import { ReasonDialog } from '../../components/reason-dialog'
 import { TBody, TD, TH, THead, TR, Table } from '../../components/table'
 import { api } from '../../lib/api'
-import { useAuth } from '../../lib/auth'
 import { errorMessage } from '../../lib/errors'
 import { useApiMutation } from '../../lib/mutations'
 import type { DirectorySource } from '../../lib/types'
@@ -32,11 +31,9 @@ type Action =
   | { kind: 'rotate'; source: DirectorySource }
 
 export function OrganizationDirectorySync({ orgId }: { orgId: string }) {
-  const { hasAdmin } = useAuth()
   const sourcesQuery = useQuery({
     queryKey: ['admin', 'directory-sources', orgId],
     queryFn: () => api.admin.listDirectorySources(orgId),
-    enabled: hasAdmin,
     retry: false,
   })
   const runsQuery = useQuery({
@@ -46,7 +43,7 @@ export function OrganizationDirectorySync({ orgId }: { orgId: string }) {
       if (sources.length === 0 || !sources[0].id) return { items: [] }
       return api.admin.listDirectorySyncRuns(sources[0].id)
     },
-    enabled: hasAdmin && (sourcesQuery.data?.items?.length ?? 0) > 0,
+    enabled: (sourcesQuery.data?.items?.length ?? 0) > 0,
     retry: false,
   })
   const [creating, setCreating] = useState(false)
@@ -91,8 +88,6 @@ export function OrganizationDirectorySync({ orgId }: { orgId: string }) {
     invalidate,
     onSuccess: () => { setAction(null); setSecret('') },
   })
-
-  if (!hasAdmin) return null
 
   const busy = createMutation.isPending || syncMutation.isPending || rotateMutation.isPending
   const items = sourcesQuery.data?.items ?? []

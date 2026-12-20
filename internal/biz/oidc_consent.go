@@ -55,6 +55,7 @@ func (uc *OIDCUsecase) parkConsentRequest(ctx context.Context, tx Tx, actor Acto
 		RedirectURI: redirect, Scope: scope, State: req.State, Nonce: req.Nonce,
 		CodeChallenge: challenge, CodeChallengeMethod: method,
 		AuthTime: authTime.UTC(), IdentityVersion: actor.User.IdentityVersion,
+		SessionID: actor.Session.ID, SessionBound: client.SessionBound,
 		CreatedAt: uc.Clock.Now().UTC(), ExpiresAt: uc.Clock.Now().Add(10 * time.Minute).UTC(),
 	}
 	if err := uc.OIDCConsents.CreateConsentRequest(ctx, tx, parked); err != nil {
@@ -64,6 +65,10 @@ func (uc *OIDCUsecase) parkConsentRequest(ctx context.Context, tx Tx, actor Acto
 }
 
 func validParkedConsent(parked *OIDCConsentRequest, client *OIDCClient, actor ActorContext) bool {
+	if actor.Session == nil || parked.SessionID == "" || actor.Session.ID != parked.SessionID ||
+		(client.SessionBound && !parked.SessionBound) || (parked.SessionBound && actor.Session.OIDCSID == "") {
+		return false
+	}
 	return actor.User.IdentityVersion == parked.IdentityVersion &&
 		client.Status == "active" && slices.Contains(client.RedirectURIs, parked.RedirectURI) &&
 		oidcScopesAllowed(strings.Fields(parked.Scope), client.Scopes) &&
@@ -113,21 +118,35 @@ func (uc *OIDCUsecase) DecideConsent(ctx context.Context, actor ActorContext, ha
 	if strings.TrimSpace(handle) == "" {
 		return "", ErrResourceNotFound
 	}
-	now := uc.Clock.Now().UTC()
-	var redirect string
-	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		parked, err := uc.OIDCConsents.ConsumeConsentRequest(ctx, tx, HashToken(handle), actor.User.ID, now)
-		if err != nil {
-			if errors.Is(err, ErrResourceNotFound) {
-				return ErrResourceNotFound
-			}
-			return ErrDependency
+	pending, err := uc.OIDCConsents.GetConsentRequest(ctx, nil, HashToken(handle), actor.User.ID, uc.Clock.Now().UTC())
+	if err != nil {
+		if errors.Is(err, ErrResourceNotFound) {
+			return "", ErrResourceNotFound
 		}
-		client, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, parked.ClientID)
+		return "", ErrDependency
+	}
+	var redirect string
+	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		client, err := uc.OIDCClients.LockOIDCClient(ctx, tx, pending.ClientID)
 		if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
 			return ErrDependency
 		}
-		if err != nil || !validParkedConsent(parked, client, actor) {
+		if err != nil || !validParkedConsent(pending, client, actor) {
+			return ErrResourceNotFound
+		}
+		sess, err := uc.lockOIDCActor(ctx, tx, actor)
+		if errors.Is(err, ErrDependency) {
+			return err
+		}
+		if err != nil || (pending.SessionBound && sess.OIDCSID == "") {
+			return ErrResourceNotFound
+		}
+		now := uc.Clock.Now().UTC()
+		parked, err := uc.OIDCConsents.ConsumeConsentRequest(ctx, tx, HashToken(handle), actor.User.ID, now)
+		if err != nil && !errors.Is(err, ErrResourceNotFound) {
+			return ErrDependency
+		}
+		if err != nil || parked.ClientID != pending.ClientID || parked.SessionID != pending.SessionID || parked.SessionBound != pending.SessionBound || !validParkedConsent(parked, client, actor) {
 			return ErrResourceNotFound
 		}
 		if !approve {
@@ -172,6 +191,9 @@ func (uc *OIDCUsecase) DecideConsent(ctx context.Context, actor ActorContext, ha
 			CodeChallenge: parked.CodeChallenge, CodeChallengeMethod: parked.CodeChallengeMethod,
 			AuthTime: parked.AuthTime, ExpiresAt: now.Add(5 * time.Minute).UTC(),
 		}
+		if parked.SessionBound {
+			code.SessionID = parked.SessionID
+		}
 		if err := uc.OIDCCodes.CreateOIDCCode(ctx, tx, code); err != nil {
 			return ErrDependency
 		}
@@ -213,19 +235,29 @@ func (uc *OIDCUsecase) RevokeConsent(ctx context.Context, actor ActorContext, cl
 		return Validation("client_id 不能为空")
 	}
 	return uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		// Token exchange and authorization code issuance lock the same
-		// client row, so revocation cannot miss newly rotated credentials.
-		if _, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, clientID); err != nil {
+		_, err := uc.OIDCClients.LockOIDCClient(ctx, tx, clientID)
+		if err != nil {
 			if errors.Is(err, ErrOIDCClientNotFound) {
 				return ErrResourceNotFound
 			}
 			return ErrDependency
 		}
+		if err := uc.lockRevocationActor(ctx, tx, actor); err != nil {
+			return err
+		}
+		now := uc.Clock.Now().UTC()
 		if err := uc.OIDCConsents.DeleteConsent(ctx, tx, clientID, actor.User.ID); err != nil {
 			return err // ErrResourceNotFound: no row, therefore no audit
 		}
-		if err := uc.OIDCCodes.RevokeOIDCGrants(ctx, tx, clientID, actor.User.ID, uc.Clock.Now().UTC()); err != nil {
+		grants, err := uc.OIDCCodes.RevokeOIDCGrantsByUserClient(ctx, tx, clientID, actor.User.ID, now)
+		if err != nil {
 			return ErrDependency
+		}
+		if err := uc.OIDCCodes.RevokeOIDCCredentials(ctx, tx, clientID, actor.User.ID, now); err != nil {
+			return ErrDependency
+		}
+		if err := uc.emitGrantEvents(ctx, tx, actor.User.ID, grants, nil, EventOIDCGrantRevoked, "consent_revoked"); err != nil {
+			return err
 		}
 		return uc.audit(ctx, tx, actor, "oidc.consent.revoke", clientID, "{}", "{}", "{}", "user revoked consent", "success")
 	})
@@ -267,13 +299,8 @@ func (uc *OIDCUsecase) Logout(ctx context.Context, actor ActorContext, req OIDCL
 	if clientID == "" {
 		clientID = hintClientID
 	}
-	if actor.Session != nil {
-		now := uc.Clock.Now().UTC()
-		if err := uc.Sessions.Revoke(ctx, nil, actor.Session.ID, &now); err != nil {
-			return "", ErrDependency
-		}
-		_ = uc.StepUp.Delete(ctx, StepUpKey(actor.Session))
-		_ = uc.audit(ctx, nil, actor, "auth.logout", actor.Session.ID, "{}", "{}", "{}", "RP-initiated logout", "success")
+	if err := uc.logout(ctx, actor, "oidc_logout"); err != nil {
+		return "", err
 	}
 	if mismatch {
 		return "", oidcErr("invalid_request", "client_id does not match id_token_hint", 400)

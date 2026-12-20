@@ -137,19 +137,6 @@ func (r *scimRepo) GetIdentityByLocal(ctx context.Context, tx biz.Tx, orgID int6
 	return scimIdentityToBiz(p), nil
 }
 
-func (r *scimRepo) ListIdentities(ctx context.Context, tx biz.Tx, orgID int64, kind string) ([]*biz.SCIMIdentity, error) {
-	var rows []scimIdentityPO
-	if err := r.d.tenantOr(ctx, tx).WithContext(ctx).
-		Where("organization_id = ? AND kind = ?", orgID, kind).Order("id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]*biz.SCIMIdentity, 0, len(rows))
-	for _, p := range rows {
-		out = append(out, scimIdentityToBiz(p))
-	}
-	return out, nil
-}
-
 func (r *scimRepo) UpsertIdentity(ctx context.Context, tx biz.Tx, in *biz.SCIMIdentity) (*biz.SCIMIdentity, error) {
 	db := r.d.tenantOr(ctx, tx).WithContext(ctx)
 	now := time.Now().UTC()
@@ -219,19 +206,6 @@ func (r *scimRepo) GetGroup(ctx context.Context, tx biz.Tx, orgID, id int64) (*b
 		return nil, err
 	}
 	return scimGroupToBiz(p), nil
-}
-
-func (r *scimRepo) ListGroups(ctx context.Context, tx biz.Tx, orgID int64) ([]*biz.SCIMGroup, error) {
-	var rows []scimGroupPO
-	if err := r.d.tenantOr(ctx, tx).WithContext(ctx).
-		Where("organization_id = ?", orgID).Order("id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]*biz.SCIMGroup, 0, len(rows))
-	for _, p := range rows {
-		out = append(out, scimGroupToBiz(p))
-	}
-	return out, nil
 }
 
 func (r *scimRepo) UpdateGroup(ctx context.Context, tx biz.Tx, g *biz.SCIMGroup, expected uint64) (*biz.SCIMGroup, error) {

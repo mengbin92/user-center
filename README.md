@@ -2,7 +2,9 @@
 
 从 [`micro-one-api`](https://github.com/mengbin92/micro-one-api) 抽离出来的独立用户中心。它拥有账号、凭据、邮箱验证、MFA、会话和平台 IAM 权限治理，拥有自己的 MySQL 数据库、Redis 命名空间、邮件适配器和前端 SPA，可独立完成注册、登录、用户管理、密码恢复、MFA、会话撤销、角色授权与审计。
 
-> **📣 最新发布 v0.13.0（2026-11-19）**。新增无密码 Passkey 登录，修复租户搬迁误删目标数据、SCIM 共享账号越权和 IAM 授权问题。已启用租户隔离的实例需先核对升级步骤。[发布说明](docs/releases/release-v0.13.0.md) · [变更记录](CHANGELOG.md)
+> **📣 最新发布 v0.14.0（2026-12-20）**。新增 OIDC 会话绑定、在线校验与精确撤权。MySQL 升级需补齐平台迁移至 021，完成全量升级后可逐应用开启绑定。[发布说明](docs/releases/release-v0.14.0.md) · [变更记录](CHANGELOG.md)
+
+> **开发分支升级提示**　启动前执行平台迁移至 020。已启用物理隔离的实例须核对注册表，首次切换请按[停写及核验步骤](docs/tenancy.md)操作。人工重试投递需要从当前列表携带尝试次数。完整说明见[接口文档](docs/api.md)和[运维手册](docs/operations.md)。
 
 ## 目录
 
@@ -148,11 +150,13 @@ scripts/                  开发与检查脚本
 | OIDC Provider | `/.well-known/openid-configuration`、`/oidc/jwks`、`/oidc/authorize`、`/oidc/token`、`/oidc/userinfo`；管理端 `/admin/oidc-clients*` |
 | 组织 | `/api/v1/orgs`、`/orgs/{id}`、`/members*`、`/departments*`、`/iam/roles*`、`/iam/assignments*`、`/audits`；管理端 `/admin/organizations` |
 | 审计 / 配置 | `/admin/audits*`、`/admin/settings/auth`、`/admin/settings/email` |
-| 内部 gRPC | `ValidateSession`、`ValidateSubject`、`GetUser`、`BatchGetUsers`、`GetSessionAuthorization`、`GetResourceAuthorization`、`RevokeSession` |
+| 内部 gRPC | `ValidateSession`、`ValidateOIDCSession`、`ValidateSubject`、`GetUser`、`BatchGetUsers`、`GetSessionAuthorization`、`GetResourceAuthorization`、`RevokeSession` |
 
 完整契约见 [`openapi.yaml`](openapi.yaml) 与 `api/usercenter/v1/*.proto`。错误使用 HTTP 状态 + 稳定 `reason`（`REVISION_CONFLICT`、`STEP_UP_REQUIRED`、`PERMISSION_DENIED` 等），详见 [docs/api.md](docs/api.md)。
 
 ## 实现范围与已知差异
+
+**v0.14.0 · OIDC 会话绑定**　管理端可按应用开启来源会话绑定，并为同归属接入客户端配置在线校验与精确撤权事件。默认关闭，启用后旧的未绑定凭据需要重新授权。参见[接口契约](docs/api.md#7-内部-grpc)与[启用和回退](docs/operations.md#12-oidc-会话绑定)。
 
 **已实现（V1）**：用户生命周期（创建/资料/启停/归档）、密码与邮箱变更、管理员邮箱变更、强制首次改密、TOTP + 恢复码、管理员强制 MFA、Step-up、会话治理、角色/会话角色、权限目录、角色继承、授权分配（含列表与批量，事务内整批拒绝）、委派、职责分离、菜单投影、授权解释/模拟、审计与导出、认证配置、GitHub/Google 登录与绑定、接入客户端管理、gRPC 客户端鉴权、Outbox Webhook 投递、`cmd/import-legacy` 离线导入。
 
@@ -190,7 +194,7 @@ cd web && npm test      # 前端组件测试
 cd web && npm run build # tsc + vite 构建
 ```
 
-合入前跑 `./scripts/check.sh`：gofmt → 生成物漂移校验 → `go vet` → `go test` → MySQL 测试（仅在设置 `USER_CENTER_MYSQL_TEST_DSN` 时）→ 前端测试与构建。生成物校验要求工作区干净且 `buf`/`wire` 在 PATH，两个前提缺失时会跳过并打印原因而不是静默通过；单独运行用 `./scripts/gen-check.sh`。
+合入前跑 `./scripts/check.sh`：gofmt → 生成物漂移校验 → 分层依赖与备份失败回归 → `go vet` → `go test` → MySQL 测试（仅在设置 `USER_CENTER_MYSQL_TEST_DSN` 时）→ 前端测试与构建。生成物校验要求工作区干净且 `buf`/`wire` 在 PATH，两个前提缺失时会跳过并打印原因而不是静默通过；单独运行用 `./scripts/gen-check.sh`。
 
 MySQL 相关测试与迁移幂等由 CI 的 `mysql` job（`mysql:8.4` service）覆盖，不再依赖发版前手工跑一次。
 
@@ -210,7 +214,7 @@ cp .env.example .env   # 设置 MYSQL_PASSWORD / SESSION_SECRET / CSRF_SECRET / 
 docker compose up -d --build
 ```
 
-镜像同时包含 `user-center`、`migrate`、`admin-rescue` 与已构建的 SPA。`migrate` 以一次性任务运行，成功后主服务才启动。HTTPS、安全响应头与 Cookie `Secure` 由反向代理和 `COOKIE_SECURE=true` 共同保证。详见 [docs/operations.md](docs/operations.md)。
+镜像包含服务、已构建的 SPA 及迁移、租户建库、租户搬迁、清理、导入和管理员救援命令。`migrate` 以一次性任务运行，成功后主服务才启动。HTTPS、安全响应头与 Cookie `Secure` 由反向代理和 `COOKIE_SECURE=true` 共同保证。详见 [docs/operations.md](docs/operations.md)。
 
 部署完成后建议跑一次全链路冒烟（失败会自动写快照，不会残留临时目录）：
 
@@ -260,6 +264,7 @@ SMOKE_USER=root SMOKE_PASSWORD='<密码>' \
 - [前端说明](docs/frontend.md)
 - [V2.4 路线图](docs/roadmap-v2.4.md)
 - [V2.5 路线图](docs/roadmap-v2.5.md)
+- [v0.14.0 发布说明](docs/releases/release-v0.14.0.md)
 - [v0.13.0 发布说明](docs/releases/release-v0.13.0.md)
 - [v0.12.1 发布说明](docs/releases/release-v0.12.1.md)
 - [v0.11.0 发布说明](docs/releases/release-v0.11.0.md)

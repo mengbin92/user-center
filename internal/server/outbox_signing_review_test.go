@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mengbin92/user-center/internal/biz"
+	"github.com/mengbin92/user-center/internal/data"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,7 +37,7 @@ func TestOutboxRejectsWeakSigningKeysBeforeSending(t *testing.T) {
 		EventID: "signing-review-event", EventType: "review.signing", AggregateType: "user", AggregateID: 1,
 		Payload: "{}", OccurredAt: client.CreatedAt.Add(time.Millisecond),
 	}))
-	worker := biz.NewIntegrationAdminUsecase(h.svc)
+	worker := biz.NewIntegrationAdminUsecase(h.svc, data.NewWebhookSender())
 	for _, key := range []string{"", "weak-key", strings.Repeat(" ", 32)} {
 		t.Setenv("OUTBOX_SIGNING_SECRET", key)
 		require.Error(t, worker.Dispatch(context.Background()), "weak keys must stop delivery")

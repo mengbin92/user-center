@@ -1,6 +1,7 @@
 import { Fingerprint, KeyRound, Plus, ShieldCheck, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useLocation } from 'react-router'
 
 import { Badge } from '../../components/badge'
 import { Button } from '../../components/button'
@@ -15,7 +16,11 @@ import { createPasskey, getAssertion } from '../../lib/webauthn'
 
 type Action = 'register' | 'verify' | 'delete'
 
-export function PasskeyPanel() {
+export function PasskeyPanel({ passwordAvailable }: { passwordAvailable: boolean }) {
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#passkey-verify') document.getElementById('passkey-verify')?.focus()
+  }, [hash])
   const [action, setAction] = useState<Action | null>(null)
   const [target, setTarget] = useState<WebAuthnCredential | null>(null)
   const [password, setPassword] = useState('')
@@ -45,7 +50,7 @@ export function PasskeyPanel() {
     },
     successMessage: 'Passkey 已绑定',
     successDescription: '支持设备身份验证的通行密钥可用于免密码登录。',
-    invalidate: [['me', 'webauthn', 'credentials']],
+    invalidate: [['me', 'webauthn', 'credentials'], ['me', 'security']],
     refreshAuth: true,
     onSuccess: reset,
     onError: (cause) => setError(cause.message),
@@ -69,7 +74,7 @@ export function PasskeyPanel() {
     mutationFn: () =>
       api.me.deleteWebAuthnCredential(target?.id ?? '', password),
     successMessage: 'Passkey 已删除',
-    invalidate: [['me', 'webauthn', 'credentials']],
+    invalidate: [['me', 'webauthn', 'credentials'], ['me', 'security']],
     refreshAuth: true,
     onSuccess: reset,
     onError: (cause) => setError(cause.message),
@@ -90,7 +95,7 @@ export function PasskeyPanel() {
           description="可发现且支持设备身份验证的通行密钥可免密码登录。绑定的安全密钥也可用于两步验证。"
           actions={
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => setAction('verify')}>
+              <Button id="passkey-verify" size="sm" variant="outline" onClick={() => setAction('verify')}>
                 <ShieldCheck className="h-3.5 w-3.5" />
                 安全验证
               </Button>
@@ -102,9 +107,6 @@ export function PasskeyPanel() {
           }
         />
         <CardContent className="space-y-2">
-          <InlineAlert tone="info" title="凭据保护">
-            注册、删除与安全验证都需要重新输入当前密码；凭据公钥保存在服务端，认证器计数器回退会被拒绝。
-          </InlineAlert>
           {items.length === 0 ? (
             <EmptyState
               icon={Fingerprint}
@@ -154,7 +156,7 @@ export function PasskeyPanel() {
               ? '使用 Passkey 完成安全验证'
               : '删除 Passkey'
         }
-        description="操作需要重新验证当前密码。"
+        description={passwordAvailable ? '请输入当前密码。' : '请先在安全中心重新验证已绑定的第三方身份，再确认此操作。'}
         size="sm"
         footer={
           <div className="flex justify-end gap-2">
@@ -163,7 +165,7 @@ export function PasskeyPanel() {
               variant={action === 'delete' ? 'danger' : 'primary'}
               size="sm"
               loading={busy}
-              disabled={!password}
+              disabled={passwordAvailable && !password}
               onClick={submit}
             >
               确认
@@ -172,13 +174,15 @@ export function PasskeyPanel() {
         }
       >
         <div className="space-y-3">
-          <Field label="当前密码">
+          {passwordAvailable && <Field label="当前密码" htmlFor="passkey-password">
             <Input
+              id="passkey-password"
+              autoComplete="current-password"
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
-          </Field>
+          </Field>}
           {action === 'register' ? (
             <Field label="凭据名称">
               <Input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如：MacBook Touch ID" />

@@ -4167,6 +4167,10 @@ components:
                     type: string
                 reason:
                     type: string
+                oidc_client_ids:
+                    type: array
+                    items:
+                        type: string
         api.usercenter.v1.CreateMenuItemRequest:
             type: object
             properties:
@@ -4226,6 +4230,8 @@ components:
                     type: array
                     items:
                         type: string
+                session_bound:
+                    type: boolean
         api.usercenter.v1.CreateOrgAssignmentRequest:
             type: object
             properties:
@@ -4821,6 +4827,7 @@ components:
                     type: string
                 status:
                     type: string
+                    description: A retired artifact keeps its job with status expired.
                 requested_fields:
                     type: string
                 artifact_name:
@@ -4947,6 +4954,11 @@ components:
                     type: array
                     items:
                         type: string
+                oidc_client_ids:
+                    type: array
+                    items:
+                        type: string
+                    description: Only explicitly listed OIDC clients under this service_owner are allowed.
                 callback_url:
                     type: string
                 credential_version:
@@ -5091,6 +5103,9 @@ components:
                     type: boolean
                 require_pkce:
                     type: boolean
+                session_bound:
+                    type: boolean
+                    description: Require the originating portal session for new and existing credentials.
                 access_token_ttl_seconds:
                     type: integer
                     format: int32
@@ -5585,6 +5600,9 @@ components:
                     $ref: '#/components/schemas/api.usercenter.v1.Scope'
                 expires_at:
                     type: string
+                starts_at:
+                    type: string
+                    description: Defaults to now, matching assignment creation.
         api.usercenter.v1.PreviewBatchAssignRequest:
             type: object
             properties:
@@ -5598,6 +5616,9 @@ components:
                     $ref: '#/components/schemas/api.usercenter.v1.Scope'
                 expires_at:
                     type: string
+                starts_at:
+                    type: string
+                    description: Defaults to now, matching assignment creation.
         api.usercenter.v1.PreviewReply:
             type: object
             properties:
@@ -5774,6 +5795,9 @@ components:
                     type: string
                 reason:
                     type: string
+                expected_revision:
+                    type: string
+                    description: Decimal attempts value observed on the retrying delivery.
         api.usercenter.v1.RevokeAssignmentRequest:
             type: object
             properties:
@@ -6062,6 +6086,9 @@ components:
                     type: boolean
                 password_change_required:
                     type: boolean
+                totp_enabled:
+                    type: boolean
+                    description: True when a TOTP authenticator is enrolled, independently of Passkeys.
         api.usercenter.v1.SessionInfo:
             type: object
             properties:
@@ -6382,6 +6409,11 @@ components:
                     type: string
                 reason:
                     type: string
+                oidc_client_ids:
+                    type: array
+                    items:
+                        type: string
+                    description: Replaces the complete scope. An empty list revokes all OIDC access.
         api.usercenter.v1.UpdateMeRequest:
             type: object
             properties:
@@ -6454,6 +6486,9 @@ components:
                     type: array
                     items:
                         type: string
+                session_bound:
+                    type: boolean
+                    description: Omission preserves the current policy. False explicitly disables it.
         api.usercenter.v1.UpdateOrgConstraintRequest:
             type: object
             properties:
@@ -6664,6 +6699,9 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/api.usercenter.v1.RoleRef'
+                activation_status:
+                    type: string
+                    description: CreateUser only. sent, failed or not_requested. Sent means accepted by the delivery channel.
             description: |-
                 User is the account projection returned by the API. Numeric IDs and
                  revisions are decimal strings so JavaScript callers never lose precision.

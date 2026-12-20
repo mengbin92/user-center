@@ -1,19 +1,13 @@
 package biz
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
-	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +66,7 @@ func validateClient(c *IntegrationClient) error {
 
 func isIntegrationMethod(m string) bool {
 	switch m {
-	case "ValidateSession", "ValidateSubject", "GetUser", "BatchGetUsers", "GetSessionAuthorization", "GetResourceAuthorization", "RevokeSession", "Authenticate", "CompleteMFA":
+	case "ValidateSession", "ValidateOIDCSession", "ValidateSubject", "GetUser", "BatchGetUsers", "GetSessionAuthorization", "GetResourceAuthorization", "RevokeSession", "Authenticate", "CompleteMFA":
 		return true
 	default:
 		return false
@@ -89,6 +83,21 @@ func normalizeMethods(methods []string) []string {
 		}
 	}
 	return out
+}
+
+func (uc *IntegrationAdminUsecase) validateOIDCScope(ctx context.Context, tx Tx, c *IntegrationClient) error {
+	c.OIDCClientIDs = dedupeStrings(c.OIDCClientIDs)
+	slices.Sort(c.OIDCClientIDs)
+	for _, id := range c.OIDCClientIDs {
+		client, err := uc.OIDCClients.LockOIDCClient(ctx, tx, id)
+		if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
+			return ErrDependency
+		}
+		if err != nil || client.ServiceOwner != c.ServiceOwner {
+			return ErrPermissionDenied
+		}
+	}
+	return nil
 }
 
 func (uc *IntegrationAdminUsecase) CreateClient(ctx context.Context, actor ActorContext, c *IntegrationClient, reason string) (*ClientCredential, error) {
@@ -115,12 +124,15 @@ func (uc *IntegrationAdminUsecase) CreateClient(ctx context.Context, actor Actor
 	c.Status = "active"
 	var created *IntegrationClient
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		if err := uc.validateOIDCScope(ctx, tx, c); err != nil {
+			return err
+		}
 		row, err := uc.IntegrationClients.Create(ctx, tx, c)
 		if err != nil {
 			return err
 		}
 		created = row
-		return uc.audit(ctx, tx, actor, "integration.client.create", row.Code, "{}", "{}", "{}", reason, "success")
+		return uc.audit(ctx, tx, actor, "integration.client.create", row.Code, "{}", string(mustJSON(map[string][]string{"oidc_client_ids": row.OIDCClientIDs})), "{}", reason, "success")
 	})
 	if err != nil {
 		return nil, err
@@ -141,6 +153,7 @@ func (uc *IntegrationAdminUsecase) UpdateClient(ctx context.Context, actor Actor
 	}
 	existing.AllowedMethods = c.AllowedMethods
 	existing.EventSubscriptions = c.EventSubscriptions
+	existing.OIDCClientIDs = c.OIDCClientIDs
 	existing.CallbackURL = c.CallbackURL
 	existing.AllowedMethods = normalizeMethods(existing.AllowedMethods)
 	if err := validateClient(existing); err != nil {
@@ -148,12 +161,15 @@ func (uc *IntegrationAdminUsecase) UpdateClient(ctx context.Context, actor Actor
 	}
 	var updated *IntegrationClient
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		if err := uc.validateOIDCScope(ctx, tx, existing); err != nil {
+			return err
+		}
 		row, err := uc.IntegrationClients.Update(ctx, tx, existing, expected)
 		if err != nil {
 			return err
 		}
 		updated = row
-		return uc.audit(ctx, tx, actor, "integration.client.update", row.Code, "{}", "{}", "{}", reason, "success")
+		return uc.audit(ctx, tx, actor, "integration.client.update", row.Code, "{}", string(mustJSON(map[string][]string{"oidc_client_ids": row.OIDCClientIDs})), "{}", reason, "success")
 	})
 	if err != nil {
 		return nil, err
@@ -215,6 +231,10 @@ func (uc *IntegrationAdminUsecase) Disable(ctx context.Context, actor ActorConte
 	return out, nil
 }
 
+func (c *IntegrationClient) ActiveAt(now time.Time) bool {
+	return c != nil && c.Status == "active" && (c.ExpiresAt == nil || now.Before(*c.ExpiresAt))
+}
+
 // AuthenticateClient resolves a machine credential presented to the internal
 // gRPC server. The plaintext secret is never stored or logged.
 func (uc *IntegrationUsecase) AuthenticateClient(ctx context.Context, token string) (*IntegrationClient, error) {
@@ -223,10 +243,10 @@ func (uc *IntegrationUsecase) AuthenticateClient(ctx context.Context, token stri
 		return nil, ErrUnauthenticated
 	}
 	client, err := uc.IntegrationClients.GetByClientID(ctx, nil, parts[0])
-	if err != nil || client.Status != "active" {
-		return nil, ErrUnauthenticated
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return nil, ErrDependency
 	}
-	if client.ExpiresAt != nil && !uc.Clock.Now().Before(*client.ExpiresAt) {
+	if err != nil || client.ClientID != parts[0] || !client.ActiveAt(uc.Clock.Now()) {
 		return nil, ErrUnauthenticated
 	}
 	if subtle.ConstantTimeCompare([]byte(client.CredentialHash), []byte(HashToken(parts[1]))) != 1 {
@@ -265,7 +285,18 @@ func (uc *IntegrationAdminUsecase) RetryDelivery(ctx context.Context, actor Acto
 		return Validation("event_id 和 subscriber_id 不能为空")
 	}
 	return uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		if err := uc.Outbox.RetryDelivery(ctx, tx, eventID, subscriberID); err != nil {
+		ev, err := uc.Outbox.GetEvent(ctx, tx, eventID)
+		if err != nil {
+			return err
+		}
+		current, err := uc.IntegrationClients.GetByClientID(ctx, tx, subscriberID)
+		if err != nil {
+			return err
+		}
+		if err := uc.authorizeDelivery(ctx, tx, current, ev.EventType, ev.SchemaVersion, ev.TargetClientID, ev.TargetServiceOwner); err != nil {
+			return err
+		}
+		if err := uc.Outbox.RetryDelivery(ctx, tx, eventID, subscriberID, actor.ExpectedTargetRevision); err != nil {
 			return err
 		}
 		return uc.audit(ctx, tx, actor, "integration.delivery.retry", eventID+"/"+subscriberID, "{}", "{}", "{}", reason, "success")
@@ -281,14 +312,14 @@ func (uc *IntegrationAdminUsecase) Dispatch(ctx context.Context) error {
 	}
 	var subscribers []*IntegrationClient
 	for _, c := range clients {
-		if c.Status == "active" && (c.ExpiresAt == nil || uc.Clock.Now().Before(*c.ExpiresAt)) && c.CallbackURL != "" && len(c.EventSubscriptions) > 0 {
+		if c.ActiveAt(uc.Clock.Now()) && c.CallbackURL != "" && len(c.EventSubscriptions) > 0 {
 			subscribers = append(subscribers, c)
 		}
 	}
 	if len(subscribers) == 0 {
 		return nil
 	}
-	if len(strings.TrimSpace(os.Getenv("OUTBOX_SIGNING_SECRET"))) < 32 {
+	if !uc.sender.Configured() {
 		return Validation("OUTBOX_SIGNING_SECRET 必须至少为 32 字节")
 	}
 	now := uc.Clock.Now().UTC()
@@ -331,13 +362,21 @@ func (uc *IntegrationAdminUsecase) Dispatch(ctx context.Context) error {
 	return nil
 }
 
-func eventSubscribed(subs []string, eventType string) bool {
-	for _, s := range subs {
-		if s == eventType || s == "*" {
-			return true
-		}
+func (uc *IntegrationAdminUsecase) authorizeDelivery(ctx context.Context, tx Tx, current *IntegrationClient, eventType string, version int, targetID, owner string) error {
+	if !current.ActiveAt(uc.Clock.Now()) || !current.Subscribes(eventType, version, targetID, owner) {
+		return ErrPermissionDenied
 	}
-	return false
+	if targetID == "" {
+		return nil
+	}
+	client, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, targetID)
+	if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
+		return ErrDependency
+	}
+	if err != nil || client.ServiceOwner != owner || current.CallbackURL == "" {
+		return ErrPermissionDenied
+	}
+	return nil
 }
 
 func (uc *IntegrationAdminUsecase) deliver(ctx context.Context, d *Delivery) error {
@@ -345,7 +384,10 @@ func (uc *IntegrationAdminUsecase) deliver(ctx context.Context, d *Delivery) err
 	if err != nil {
 		return ErrDependency
 	}
-	if current.Status != "active" || current.ExpiresAt != nil && !uc.Clock.Now().Before(*current.ExpiresAt) || !eventSubscribed(current.EventSubscriptions, d.EventType) || current.CallbackURL == "" {
+	if err := uc.authorizeDelivery(ctx, nil, current, d.EventType, d.SchemaVersion, d.TargetClientID, d.TargetServiceOwner); err != nil {
+		return err
+	}
+	if current.CallbackURL == "" {
 		return ErrPermissionDenied
 	}
 	payload := jsonx.RawMessage(d.Payload)
@@ -358,34 +400,18 @@ func (uc *IntegrationAdminUsecase) deliver(ctx context.Context, d *Delivery) err
 	if err != nil {
 		return errors.New("invalid webhook event payload")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, current.CallbackURL, bytes.NewReader(body))
-	if err != nil {
-		return errors.New("invalid webhook request URL")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-UserCenter-Event", d.EventType)
-	secret := os.Getenv("OUTBOX_SIGNING_SECRET")
-	if len(strings.TrimSpace(secret)) < 32 {
-		return errors.New("outbox signing secret must be at least 32 bytes")
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	req.Header.Set("X-UserCenter-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
-	if err != nil {
-		return errors.New("webhook connection failed")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook status %d", resp.StatusCode)
-	}
-	return nil
+	return uc.sender.Send(ctx, current.CallbackURL, d.EventType, body)
 }
 
+func workerRound(name string, fn func()) {
+	defer func() {
+		if recover() != nil {
+			slog.Error("worker recovered from panic", "worker", name)
+		}
+	}()
+	fn()
+}
 func (uc *IntegrationAdminUsecase) StartWorker(ctx context.Context) {
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
 	timer := time.NewTimer(2 * time.Second)
 	defer timer.Stop()
 	for {
@@ -393,13 +419,12 @@ func (uc *IntegrationAdminUsecase) StartWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			if err := uc.Dispatch(ctx); err != nil {
-				slog.Error("outbox dispatch failed", "error", err)
-			}
-		case <-ticker.C:
-			if err := uc.Dispatch(ctx); err != nil {
-				slog.Error("outbox dispatch failed", "error", err)
-			}
+			workerRound("outbox", func() {
+				if err := uc.Dispatch(ctx); err != nil {
+					slog.Error("outbox dispatch failed", "error", err)
+				}
+			})
+			timer.Reset(15 * time.Second)
 		}
 	}
 }

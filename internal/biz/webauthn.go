@@ -505,18 +505,15 @@ func verifyCOSESignature(cose, signed, signature []byte) error {
 	}
 }
 
-// HasSecondFactor reports whether an account has any enrolled second factor;
-// WebAuthn credentials satisfy the admin MFA policy alongside TOTP.
-func (s *Services) HasSecondFactor(ctx context.Context, userID int64) bool {
-	return s.hasSecondFactorInTx(ctx, nil, userID)
-}
-
-func (s *Services) hasSecondFactorInTx(ctx context.Context, tx Tx, userID int64) bool {
-	if state, err := s.MFA.Get(ctx, tx, userID); err == nil && state != nil && state.Enabled() {
-		return true
+func (s *Services) hasSecondFactorInTx(ctx context.Context, tx Tx, userID int64) (bool, error) {
+	state, err := s.MFA.Get(ctx, tx, userID)
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return false, ErrDependency
 	}
-	enrolled, _ := s.hasPasskeyInTx(ctx, tx, userID)
-	return enrolled
+	if state != nil && state.Enabled() {
+		return true, nil
+	}
+	return s.hasPasskeyInTx(ctx, tx, userID)
 }
 
 func (s *Services) hasPasskey(ctx context.Context, userID int64) (bool, error) {

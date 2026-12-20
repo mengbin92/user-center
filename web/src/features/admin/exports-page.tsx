@@ -119,7 +119,8 @@ export function AdminExportsPage() {
                 </THead>
                 <TBody>
                   {items.map((job) => {
-                    const ready = job.status === 'ready'
+                    const expired = job.expires_at && Date.parse(job.expires_at) <= Date.now()
+                    const ready = job.status === 'ready' && !expired
                     return (
                       <TR
                         key={job.id}
@@ -139,11 +140,11 @@ export function AdminExportsPage() {
                         </TD>
                         <TD>
                           <Badge tone={job.kind === 'audits' ? 'info' : 'violet'}>
-                            {job.kind === 'audits' ? '审计' : '用户'}
+                            {job.kind === 'org_audits' ? '组织审计' : job.kind === 'audits' ? '审计' : '用户'}
                           </Badge>
                         </TD>
                         <TD>
-                          <StatusBadge status={job.status} />
+                          <StatusBadge status={expired ? 'expired' : job.status} />
                         </TD>
                         <TD className="max-w-[240px]">
                           <div className="flex flex-wrap gap-1">
@@ -185,7 +186,7 @@ export function AdminExportsPage() {
                 </TBody>
               </Table>
               <Pagination
-                total={exportsQuery.data?.meta?.total_size ?? items.length}
+                pageCount={items.length}
                 pageIndex={tokens.length}
                 hasNext={Boolean(nextToken)}
                 onPrev={() =>

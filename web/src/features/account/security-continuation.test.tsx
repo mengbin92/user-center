@@ -18,7 +18,7 @@ vi.mock('../../lib/api', () => ({ api: {
 beforeEach(() => {
   vi.mocked(api.auth.context).mockResolvedValue({ providers: [], password_min_length: 10 })
   vi.mocked(api.me.externalIdentities).mockResolvedValue({ items: [] })
-  vi.mocked(api.me.security).mockResolvedValue({ password_available: true, password_change_required: true, mfa_required: true, mfa_enabled: false })
+  vi.mocked(api.me.security).mockResolvedValue({ password_available: true, password_change_required: true, mfa_required: true, mfa_enabled: false, totp_enabled: false })
 })
 
 function mount(next: string) {
@@ -39,9 +39,9 @@ describe('OIDC continuation after mandatory security setup', () => {
     const client = mount(next)
     expect(await screen.findByText('应用授权待继续')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: '继续应用授权' })).not.toBeInTheDocument()
-    act(() => client.setQueryData(['me', 'security'], { password_available: true, password_change_required: false, mfa_required: true, mfa_enabled: false }))
+    act(() => client.setQueryData(['me', 'security'], { password_available: true, password_change_required: false, mfa_required: true, mfa_enabled: false, totp_enabled: false }))
     expect(screen.queryByRole('link', { name: '继续应用授权' })).not.toBeInTheDocument()
-    act(() => client.setQueryData(['me', 'security'], { password_available: true, password_change_required: false, mfa_required: true, mfa_enabled: true }))
+    act(() => client.setQueryData(['me', 'security'], { password_available: true, password_change_required: false, mfa_required: true, mfa_enabled: true, totp_enabled: false }))
     expect(await screen.findByRole('link', { name: '继续应用授权' })).toHaveAttribute('href', next)
   })
 

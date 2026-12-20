@@ -1,7 +1,7 @@
 // Command tenant-schema prepares one physical MySQL schema (database) per
 // organization for opt-in tenant isolation. Static SQL migrations cannot
 // express "create a schema for every organization", so this CLI is the DDL
-// orchestration step and must run BEFORE enabling schema isolation in config.
+// step run with isolation enabled in the maintenance process.
 package main
 
 import (
@@ -27,7 +27,7 @@ func envOr(key, def string) string {
 func main() {
 	confPath := flag.String("config", envOr("CONF_PATH", "configs/config.yaml"), "config path")
 	orgID := flag.Int64("org", 0, "prepare the schema for one organization id")
-	all := flag.Bool("all", false, "prepare schemas for every active organization")
+	all := flag.Bool("all", false, "prepare schemas for active and provisioning organizations")
 	list := flag.Bool("list", false, "list registered ready schemas")
 	flag.Parse()
 	log, _ := zap.NewProduction()
@@ -47,7 +47,7 @@ func main() {
 	defer cleanup()
 
 	if !d.IsolationEnabled() {
-		log.Warn("schema isolation is disabled in configuration; nothing to prepare",
+		log.Fatal("schema isolation is disabled in configuration",
 			zap.String("hint", "set TENANT_SCHEMA_ISOLATION=1 or data.tenancy.schema_isolation"))
 		return
 	}
@@ -69,7 +69,7 @@ func main() {
 	if *all {
 		var found []int64
 		if err := d.DB().WithContext(context.Background()).Table("organizations").
-			Where("status = ?", "active").Pluck("id", &found).Error; err != nil {
+			Where("status IN ?", []string{"active", "provisioning"}).Pluck("id", &found).Error; err != nil {
 			log.Fatal("list organizations", zap.Error(err))
 		}
 		for _, id := range found {
@@ -86,7 +86,7 @@ func main() {
 		if err != nil {
 			log.Fatal("prepare tenant schema", zap.Int64("organization_id", id), zap.Error(err))
 		}
-		log.Info("tenant schema ready", zap.Int64("organization_id", id), zap.String("schema", name))
+		log.Info("tenant schema prepared", zap.Int64("organization_id", id), zap.String("schema", name))
 		fmt.Printf("%d\t%s\n", id, name)
 	}
 }

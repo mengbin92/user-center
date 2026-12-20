@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mattn/go-sqlite3"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/driver/mysql"
@@ -43,6 +45,13 @@ type Data struct {
 	attached   map[string]bool
 	tenants    map[int64]*gorm.DB
 	tenantsMu  sync.Mutex
+}
+
+func init() {
+	// SQLite LOWER() is ASCII-only. Mirror the SCIM protocol's Unicode equality.
+	sql.Register("uc_sqlite", &sqlite3.SQLiteDriver{ConnectHook: func(c *sqlite3.SQLiteConn) error {
+		return c.RegisterFunc("uc_equal_fold", strings.EqualFold, true)
+	}})
 }
 
 func NewData(dataConf *conf.Data, sec *conf.Security, log *zap.Logger) (*Data, func(), error) {
@@ -90,7 +99,7 @@ func NewData(dataConf *conf.Data, sec *conf.Security, log *zap.Logger) (*Data, f
 				}
 			}
 		}
-		dial = sqlite.Open(source)
+		dial = sqlite.Dialector{DriverName: "uc_sqlite", DSN: source}
 	default:
 		source := "usercenter:usercenter@tcp(127.0.0.1:3306)/usercenter?parseTime=true&loc=UTC&charset=utf8mb4"
 		if dataConf != nil && dataConf.Database != nil && dataConf.Database.Source != "" {
@@ -138,6 +147,12 @@ func NewData(dataConf *conf.Data, sec *conf.Security, log *zap.Logger) (*Data, f
 		tenancy: tenancy, driver: driver, baseSource: baseSource,
 		attached: make(map[string]bool),
 		tenants:  make(map[int64]*gorm.DB),
+	}
+	if d.IsolationEnabled() {
+		if err := d.validateRegisteredSchemas(); err != nil {
+			_ = sqlDB.Close()
+			return nil, nil, fmt.Errorf("validate tenant schema registry: %w", err)
+		}
 	}
 	d.registerTenantRouting()
 	if d.IsolationEnabled() && (driver == "sqlite" || driver == "sqlite3") {
@@ -222,7 +237,10 @@ func (d *Data) Redis() *redis.Client { return d.redis }
 // AutoMigrate is used by tests and development SQLite only. Production schema
 // changes go through versioned SQL migrations.
 func (d *Data) AutoMigrate() error {
-	return d.db.AutoMigrate(models()...)
+	if err := d.db.AutoMigrate(models()...); err != nil {
+		return err
+	}
+	return d.db.Exec("UPDATE organizations SET event_revision = COALESCE((SELECT MAX(aggregate_revision) FROM event_outbox WHERE aggregate_type = 'organization' AND aggregate_id = organizations.id),0) WHERE event_revision = 0").Error
 }
 
 func (d *Data) InTx(ctx context.Context, fn func(context.Context, biz.Tx) error) error {
@@ -274,7 +292,7 @@ func models() []any {
 		&policyStatePO{}, &resourcePO{}, &permissionPO{}, &rolePO{},
 		&roleGrantPO{}, &roleInheritancePO{}, &assignmentPO{}, &delegationPO{}, &constraintPO{},
 		&menuPO{}, &auditEventPO{}, &authSettingsPO{}, &emailSettingsPO{},
-		&exportJobPO{}, &outboxEventPO{}, &deliveryPO{}, &integrationClientPO{}, &legacyImportBatchPO{}, &organizationPO{}, &organizationMemberPO{}, &organizationDepartmentPO{}, &organizationInvitationPO{}, &oidcClientPO{}, &oidcCodePO{}, &oidcRefreshPO{}, &oidcConsentPO{}, &oidcConsentRequestPO{}, &webauthnCredentialPO{}, &legalHoldPO{},
+		&exportJobPO{}, &outboxEventPO{}, &deliveryPO{}, &integrationClientPO{}, &legacyImportBatchPO{}, &organizationPO{}, &organizationMemberPO{}, &organizationDepartmentPO{}, &organizationInvitationPO{}, &oidcClientPO{}, &oidcCodePO{}, &oidcRefreshPO{}, &oidcGrantPO{}, &oidcConsentPO{}, &oidcConsentRequestPO{}, &webauthnCredentialPO{}, &legalHoldPO{},
 		&scimTokenPO{}, &scimIdentityPO{}, &scimGroupPO{}, &scimGroupMemberPO{},
 		&directorySourcePO{}, &directoryRunPO{}, &directoryObjectPO{}, &tenantSchemaPO{},
 	}

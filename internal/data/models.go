@@ -80,6 +80,7 @@ type sessionPO struct {
 	UserID          int64      `gorm:"column:user_id;not null;index"`
 	ApplicationCode string     `gorm:"column:application_code;size:64;not null"`
 	TokenHash       string     `gorm:"column:credential_hash;size:64;not null;uniqueIndex"`
+	OIDCSID         *string    `gorm:"column:oidc_sid;size:64;uniqueIndex:uk_iam_sessions_oidc_sid"`
 	UserAgent       string     `gorm:"column:user_agent;size:255"`
 	IPMasked        string     `gorm:"column:ip_masked;size:64"`
 	IssuedAt        time.Time  `gorm:"column:issued_at;not null"`
@@ -330,14 +331,16 @@ type exportJobPO struct {
 func (exportJobPO) TableName() string { return "export_jobs" }
 
 type outboxEventPO struct {
-	EventID           string    `gorm:"column:event_id;size:64;primaryKey"`
-	AggregateType     string    `gorm:"column:aggregate_type;size:64;not null"`
-	AggregateID       int64     `gorm:"column:aggregate_id;not null"`
-	AggregateRevision uint64    `gorm:"column:aggregate_revision;not null"`
-	EventType         string    `gorm:"column:event_type;size:64;not null"`
-	SchemaVersion     int       `gorm:"column:schema_version;not null"`
-	Payload           string    `gorm:"column:payload;type:text;not null"`
-	CreatedAt         time.Time `gorm:"column:created_at;not null"`
+	EventID            string    `gorm:"column:event_id;size:64;primaryKey"`
+	AggregateType      string    `gorm:"column:aggregate_type;size:64;not null"`
+	AggregateID        int64     `gorm:"column:aggregate_id;not null"`
+	AggregateRevision  uint64    `gorm:"column:aggregate_revision;not null"`
+	EventType          string    `gorm:"column:event_type;size:64;not null;index:idx_event_outbox_target,priority:1"`
+	SchemaVersion      int       `gorm:"column:schema_version;not null;index:idx_event_outbox_target,priority:2"`
+	Payload            string    `gorm:"column:payload;type:text;not null"`
+	TargetClientID     string    `gorm:"column:target_client_id;size:64;not null;index:idx_event_outbox_target,priority:3;default:''"`
+	TargetServiceOwner string    `gorm:"column:target_service_owner;size:64;not null;default:''"`
+	CreatedAt          time.Time `gorm:"column:created_at;not null;index:idx_event_outbox_target,priority:4"`
 }
 
 func (outboxEventPO) TableName() string { return "event_outbox" }
@@ -352,6 +355,7 @@ type integrationClientPO struct {
 	CredentialVersion  int        `gorm:"column:credential_version;not null;default:1"`
 	AllowedMethods     string     `gorm:"column:allowed_methods;type:text"`
 	EventSubscriptions string     `gorm:"column:event_subscriptions;type:text"`
+	OIDCClientIDs      string     `gorm:"column:oidc_client_ids;type:text"`
 	CallbackURL        string     `gorm:"column:callback_url;size:512"`
 	ExpiresAt          *time.Time `gorm:"column:expires_at"`
 	Revision           uint64     `gorm:"column:revision;not null;default:1"`
@@ -374,6 +378,7 @@ type oidcClientPO struct {
 	PostLogoutRedirectURIs string    `gorm:"column:post_logout_redirect_uris;type:text"`
 	Public                 bool      `gorm:"column:public;not null;default:false"`
 	RequirePKCE            bool      `gorm:"column:require_pkce;not null"`
+	SessionBound           bool      `gorm:"column:session_bound;not null;default:false"`
 	AccessTTL              int       `gorm:"column:access_token_ttl_seconds;not null;default:900"`
 	RefreshTTL             int       `gorm:"column:refresh_token_ttl_seconds;not null;default:86400"`
 	Revision               uint64    `gorm:"column:revision;not null;default:1"`
@@ -399,9 +404,11 @@ func (oidcConsentPO) TableName() string { return "oidc_consents" }
 // oidcConsentRequestPO is the one-time authorize request parked while the user
 // decides. Only the hash of the handle is stored.
 type oidcConsentRequestPO struct {
+	SessionBound        bool       `gorm:"column:session_bound;not null;default:false"`
 	HandleHash          string     `gorm:"column:handle_hash;size:64;primaryKey"`
-	ClientID            string     `gorm:"column:client_id;size:64;not null"`
-	UserID              int64      `gorm:"column:user_id;not null"`
+	ClientID            string     `gorm:"column:client_id;size:64;not null;index:idx_oidc_consent_req_user_client,priority:2"`
+	UserID              int64      `gorm:"column:user_id;not null;index:idx_oidc_consent_req_user_client,priority:1"`
+	SessionID           string     `gorm:"column:session_id;size:64;not null;default:''"`
 	RedirectURI         string     `gorm:"column:redirect_uri;size:512;not null"`
 	Scope               string     `gorm:"column:scope;size:512;not null"`
 	State               string     `gorm:"column:state;size:512"`
@@ -445,8 +452,9 @@ func (legalHoldPO) TableName() string { return "user_legal_holds" }
 
 type oidcCodePO struct {
 	CodeHash            string     `gorm:"column:code_hash;size:64;primaryKey"`
-	ClientID            string     `gorm:"column:client_id;size:64;not null;index"`
-	UserID              int64      `gorm:"column:user_id;not null"`
+	ClientID            string     `gorm:"column:client_id;size:64;not null;index;index:idx_oidc_code_user_client,priority:2"`
+	UserID              int64      `gorm:"column:user_id;not null;index:idx_oidc_code_user_client,priority:1"`
+	SessionID           string     `gorm:"column:session_id;size:64;not null;default:''"`
 	IdentityVersion     uint64     `gorm:"column:identity_version;not null;default:0"`
 	RedirectURI         string     `gorm:"column:redirect_uri;size:512;not null"`
 	Scope               string     `gorm:"column:scope;size:512;not null"`
@@ -463,29 +471,45 @@ func (oidcCodePO) TableName() string { return "oidc_authorization_codes" }
 
 type oidcRefreshPO struct {
 	TokenHash       string     `gorm:"column:token_hash;size:64;primaryKey"`
-	FamilyID        string     `gorm:"column:family_id;size:64;not null;default:'';index:idx_oidc_refresh_family,priority:2"`
-	ClientID        string     `gorm:"column:client_id;size:64;not null;index:idx_oidc_refresh_family,priority:1"`
-	UserID          int64      `gorm:"column:user_id;not null"`
+	FamilyID        string     `gorm:"column:family_id;size:64;not null;default:'';index:idx_oidc_refresh_ref;index:idx_oidc_refresh_family,priority:2"`
+	ClientID        string     `gorm:"column:client_id;size:64;not null;index:idx_oidc_refresh_family,priority:1;index:idx_oidc_refresh_user_client,priority:2"`
+	UserID          int64      `gorm:"column:user_id;not null;index:idx_oidc_refresh_user_client,priority:1"`
 	IdentityVersion uint64     `gorm:"column:identity_version;not null;default:0"`
 	Scope           string     `gorm:"column:scope;size:512;not null"`
 	AuthTime        time.Time  `gorm:"column:auth_time;not null"`
 	ExpiresAt       time.Time  `gorm:"column:expires_at;not null;index:idx_oidc_refresh_expiry"`
-	RevokedAt       *time.Time `gorm:"column:revoked_at"`
+	RevokedAt       *time.Time `gorm:"column:revoked_at;index:idx_oidc_refresh_user_client,priority:3"`
 	CreatedAt       time.Time  `gorm:"column:created_at;not null"`
 }
 
 func (oidcRefreshPO) TableName() string { return "oidc_refresh_tokens" }
 
+type oidcGrantPO struct {
+	ServiceOwner    string     `gorm:"column:service_owner;size:64;not null"`
+	GrantRef        string     `gorm:"column:grant_ref;size:64;primaryKey"`
+	SessionID       string     `gorm:"column:session_id;size:64;not null;index:idx_oidc_grant_session,priority:1"`
+	ClientID        string     `gorm:"column:client_id;size:64;not null;index:idx_oidc_grant_user_client,priority:2"`
+	UserID          int64      `gorm:"column:user_id;not null;index:idx_oidc_grant_user_client,priority:1"`
+	IdentityVersion uint64     `gorm:"column:identity_version;not null"`
+	Scope           string     `gorm:"column:scope;size:512;not null"`
+	CreatedAt       time.Time  `gorm:"column:created_at;not null"`
+	ExpiresAt       time.Time  `gorm:"column:expires_at;not null;index:idx_oidc_grant_expiry"`
+	RevokedAt       *time.Time `gorm:"column:revoked_at;index:idx_oidc_grant_session,priority:2;index:idx_oidc_grant_user_client,priority:3"`
+}
+
+func (oidcGrantPO) TableName() string { return "oidc_grants" }
+
 type organizationPO struct {
-	ID         int64      `gorm:"column:id;primaryKey;autoIncrement"`
-	Code       string     `gorm:"column:code;size:64;not null;uniqueIndex"`
-	Name       string     `gorm:"column:name;size:128;not null"`
-	Status     string     `gorm:"column:status;size:16;not null"`
-	Revision   uint64     `gorm:"column:revision;not null;default:1"`
-	CreatedBy  int64      `gorm:"column:created_by;not null;default:0"`
-	CreatedAt  time.Time  `gorm:"column:created_at;not null"`
-	UpdatedAt  time.Time  `gorm:"column:updated_at;not null"`
-	ArchivedAt *time.Time `gorm:"column:archived_at"`
+	EventRevision uint64     `gorm:"column:event_revision;not null;default:0"`
+	ID            int64      `gorm:"column:id;primaryKey;autoIncrement"`
+	Code          string     `gorm:"column:code;size:64;not null;uniqueIndex"`
+	Name          string     `gorm:"column:name;size:128;not null"`
+	Status        string     `gorm:"column:status;size:16;not null"`
+	Revision      uint64     `gorm:"column:revision;not null;default:1"`
+	CreatedBy     int64      `gorm:"column:created_by;not null;default:0"`
+	CreatedAt     time.Time  `gorm:"column:created_at;not null"`
+	UpdatedAt     time.Time  `gorm:"column:updated_at;not null"`
+	ArchivedAt    *time.Time `gorm:"column:archived_at"`
 }
 
 func (organizationPO) TableName() string { return "organizations" }

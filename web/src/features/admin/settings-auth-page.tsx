@@ -100,7 +100,7 @@ export function AdminAuthSettingsPage() {
       }),
     successMessage: '认证配置已更新',
     successDescription: '新的登录与会话策略立即生效。',
-    invalidate: [['admin', 'settings', 'auth'], ['auth', 'context']],
+    invalidate: [['admin', 'settings', 'auth'], ['admin', 'settings', 'providers'], ['auth', 'context']],
     refreshAuth: true,
     onSuccess: () => setSaveOpen(false),
   })

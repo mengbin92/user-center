@@ -30,7 +30,7 @@
 
 ## 4. 同步引擎
 
-独立 worker（30s ticker）扫描到期源，按 `interval_seconds`（默认 300，下限 30）串行执行。管理面可手动触发，同一进程内同一目录源的运行、配置变更与凭据轮换互斥。已暂停的源允许手动预演，已归档组织的源停止运行。
+独立 worker（30s ticker）扫描到期源，按 `interval_seconds`（默认 300，下限 30）串行执行。管理面可手动触发，同一目录源在所有副本间通过数据库租约互斥，覆盖手动、定时任务、配置变更和凭据轮换。已暂停的源允许手动预演，已归档组织的源停止运行。
 
 | 模式 | 行为 |
 |---|---|
@@ -70,14 +70,14 @@
 | `directory_sync_runs` | 每次运行的计数、报告、错误与游标 |
 | `directory_objects` | `(source_id, external_id)` ↔ `local_id` 与 `last_seen_at` 对账水位 |
 
-SQLite 由 `AutoMigrate` 建表，MySQL 由 `migrations/mysql/016_directory_sync.sql` 应用。**升级须先执行迁移 016 再启动服务。**
+SQLite 由 `AutoMigrate` 建表，MySQL 由 `migrations/mysql/016_directory_sync.sql` 应用。**升级须先执行迁移至 020 再启动服务。**
 
 ## 7. 已知限制（未做的不标成已完成）
 
 - **只同步用户，不同步组/部门层级**：目录侧的 OU/组树不映射到 `organization_departments`；SCIM Group 是独立的供给视图。需要组层级同步时要先定映射规则。
 - **LDAP 增量依赖 AD 的 `whenChanged`**：非 AD 目录（通常用 `modifyTimestamp`）需要改用全量模式或自行配置带时间条件的 `user_filter`。
 - **没有 Entra Graph / 飞书 / 企业微信原生连接器**：这些源需要各自的鉴权与分页模型；当前通过 `jsonfeed` 网关对接。
-- **worker 只在单进程内串行**：多实例部署时没有分布式租约，同一源可能被两个实例同时拉取。上线多副本前需要加跨实例锁（Redis 租约或 DB `SELECT ... FOR UPDATE`）。
+- 目录租约为两分钟，处理对象时在写事务内校验持有者并按需续租。过期持有者不能提交新写入。报告与游标在同一短事务提交，报告写失败时不推进游标，下次独占该源时会把遗留的 running 记录标为失败。退出时等待后台任务完成取消和收尾。
 - **只入站，不写回**：不会把本地账号变更推回企业目录。
 - **不支持 SCIM `/Bulk` 式的批量事务**：每个对象独立提交，因此 `partial` 是预期状态而非异常。
 - 账号本身仍全局共享；账号级物理隔离属于阶段④。

@@ -21,6 +21,8 @@ message User {
   string archived_at = 11;
   bool mfa_enabled = 12;
   repeated RoleRef roles = 13;
+  // CreateUser only. sent, failed or not_requested. Sent means accepted by the delivery channel.
+  string activation_status = 14;
 }
 
 message RoleRef {
@@ -109,6 +111,7 @@ message PermissionSummary {
 message ExportJob {
   string id = 1;
   string kind = 2;
+  // A retired artifact keeps its job with status expired.
   string status = 3;
   string requested_fields = 4;
   string artifact_name = 5;

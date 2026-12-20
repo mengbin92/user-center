@@ -2,7 +2,7 @@ package biz
 
 import "context"
 
-func (uc *UserUsecase) managementPolicy(ctx context.Context, tx Tx, actor ActorContext) error {
+func (uc *Services) managementPolicy(ctx context.Context, tx Tx, actor ActorContext) error {
 	if actor.ExpectedPolicyRevision == 0 {
 		return Validation("expected_policy_revision 不能为空")
 	}

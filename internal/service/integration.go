@@ -46,6 +46,20 @@ func (s *IntegrationService) ValidateSession(ctx context.Context, req *usercv1.V
 	}, nil
 }
 
+func (s *IntegrationService) ValidateOIDCSession(ctx context.Context, req *usercv1.ValidateOIDCSessionRequest) (*usercv1.ValidateOIDCSessionReply, error) {
+	// Invalid claim values must not bypass the client authorization check.
+	userID, _ := biz.ParseID(req.GetSub(), "sub")
+	version, _ := biz.ParseRevision(req.GetIdentityVersion(), "identity_version")
+	if id(userID) != req.GetSub() || rev(version) != req.GetIdentityVersion() {
+		userID = 0
+	}
+	active, err := s.uc.ValidateOIDCSession(ctx, req.GetClientId(), userID, version, req.GetSid(), req.GetGrantRef())
+	if err != nil {
+		return nil, err
+	}
+	return &usercv1.ValidateOIDCSessionReply{Active: active}, nil
+}
+
 func (s *IntegrationService) ValidateSubject(ctx context.Context, req *usercv1.ValidateSubjectRequest) (*usercv1.ValidateSubjectReply, error) {
 	userID, err := parseIDField(req.GetUserId(), "user_id")
 	if err != nil {
@@ -92,17 +106,7 @@ func (s *IntegrationService) GetSessionAuthorization(ctx context.Context, req *u
 		return nil, err
 	}
 	out := &usercv1.SessionAuthorizationReply{MenuKeys: menus, PolicyRevision: rev(policy)}
-	seen := map[string]bool{}
-	for _, g := range grants {
-		key := g.Operation + "|" + g.Effect
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out.Permissions = append(out.Permissions, &usercv1.PermissionSummary{
-			Operation: g.Operation, Effect: g.Effect, Scope: g.Scope,
-		})
-	}
+	out.Permissions = permissionSummaries(grants)
 	return out, nil
 }
 

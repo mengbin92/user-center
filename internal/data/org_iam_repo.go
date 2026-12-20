@@ -378,7 +378,7 @@ func (r *orgIAMRepo) CreateAssignment(ctx context.Context, tx biz.Tx, c authoriz
 	}
 	p := &assignmentPO{
 		UserID: a.UserID, RoleID: a.RoleID, Boundary: string(scope),
-		StartsAt: a.StartsAt, ExpiresAt: a.ExpiresAt, Status: "active",
+		StartsAt: a.StartsAt.UTC(), ExpiresAt: utcExpiry(a.ExpiresAt), Status: "active",
 		Origin: a.Origin, Revision: 1, AssignedBy: a.AssignedBy, CreatedAt: a.CreatedAt,
 		ContextType: typ, ContextID: ctxID,
 	}

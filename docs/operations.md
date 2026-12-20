@@ -9,12 +9,19 @@
 
 ### 1.1 启用租户独立 schema（可选，默认关闭）
 
-1. 先执行常规迁移（`cmd/migrate`，含 `015` / `016`）。
-2. `go run ./cmd/tenant-schema -all` 为所有活跃组织创建 schema 与表结构。
-3. 设置 `TENANT_SCHEMA_ISOLATION=1` 后滚动重启；`go run ./cmd/tenant-schema -list` 核对。
-4. 新建组织后需再执行 `-org <id>`（自动建库尚未接入）。
+1. 首次切换先停掉所有写入方和服务副本，备份平台与已有租户库，执行平台迁移至 021。
+2. 在维护进程启用隔离，先准备库，再预演和执行搬迁。参照[完整切换流程](tenancy.md#4-启用与-cutover)。
+3. 全量对账后统一启用所有副本，禁止混合读写两个来源。Compose 将隔离开关和前缀同时传给迁移与服务容器。
+4. 新建组织收到 TENANT_SCHEMA_PENDING 时，由专用账号执行 tenant-schema -org 对应编号，再由原创建人以相同 code 重试。主服务无需 DDL 权限。
 
 **默认关闭**。启用后租户数据（成员、角色、分配、约束、委派、审计、SCIM、目录同步）全部落在独立 schema；用 `cmd/tenant-migrate` 搬迁存量行，用 `scripts/dr/tenant-schemas.sh` 备份所有租户库。账号、会话与平台策略按设计留在平台 schema，见 `docs/tenancy.md` §6。
+
+### 1.2 OIDC 会话绑定
+
+1. 备份平台库，运行迁移 021，升级所有授权、兑换、刷新、在线校验与事件投递实例。旧实例退出前保持绑定关闭，混跑旧 worker 可能绕过版本路由。历史待同意请求缺少来源会话，需重新发起授权。
+2. 在管理端先建立同归属接入登记，设置 `oidc_client_ids`、`ValidateOIDCSession` 方法、回调和[显式事件订阅](api.md#71-校验范围与明确订阅)。首批共享 `sid` 的应用限于经批准的同一服务归属，跨归属启用前评审关联风险。
+3. 逐应用开启 `session_bound`。让无可信映射的存量业务会话重新授权。逐项校验已知引用，抽查退出后立即拒绝、回调签名、事件去重、积压与重试。投递不阻塞退出响应。
+4. 关闭策略不会解除旧凭据绑定。回滚到旧代码前冻结相关签发、刷新、校验和投递，保留新增列及撤权证据。从备份恢复后先拒绝相关旧凭据并对账，无法核实撤权记录时先撤销相关会话和授权、作废未用授权码和待同意请求，完成重登后再放流。
 
 ## 2. 密钥
 
@@ -240,6 +247,15 @@ Webhook 工作线程随主服务启动，每 15 秒拉取一次；`X-UserCenter-
 
 ## 7. 备份与恢复
 
+开启租户独立 schema 后，使用下列命令代替单独的平台库备份。先冻结租户增删与 DDL，保证所有库均为同一 MySQL 实例上的 InnoDB。使用具备备份权限的账号并通过安全环境提供连接配置。执行机需有 Bash、mysql、mysqldump 与 shasum。
+
+    scripts/dr/tenant-schemas.sh list
+    scripts/dr/tenant-schemas.sh backup <备份目录>
+
+只使用成功发布的 snapshot-* 目录。在该目录内执行 shasum -a 256 -c SHA256SUMS，核对 databases 清单，再将 all.sql 导入独立恢复实例，检查组织、成员、授权、审计和事件。枚举失败、清单改变、缺库或写盘失败均不能当作成功。失败留下的 .partial.* 仅用于诊断，含敏感数据，按备份权限保护和清理。制品卷另行备份。
+
+以下单库命令仅适用于关闭隔离的部署。
+
 ```bash
 # 数据库：--single-transaction 依赖 InnoDB（本项目全部表），不需要锁写
 mysqldump --single-transaction --routines --triggers --events \
@@ -343,7 +359,7 @@ docker compose run --rm user-center /app/admin-rescue \
   -config /app/configs/config.docker.yaml -action reset -username root -password '...'
 ```
 
-`reset` 会校验目标确实是 root 角色成员，更新密码、提升身份版本、撤销全部会话并写审计。若 root 账号被归档/禁用，`reset` 会恢复为 `enabled`。遗失 MFA 设备且无恢复码时，另行执行 `-action reset-mfa -username root`；该动作移除 MFA、提升身份版本、撤销会话并同事务写入审计和事件，不隐含在密码重置中。离线迁移、导入与救援命令不依赖 Redis。
+`reset` 会校验目标确实是 root 角色成员，更新密码、提升身份版本、撤销全部会话并写审计。若 root 账号被归档/禁用，`reset` 会恢复为 `enabled`。遗失 MFA 设备且无恢复码时，另行执行 `-action reset-mfa -username root`；该动作清除目标账号的 TOTP、恢复码和全部 Passkey，提升身份版本、撤销会话并同事务写入审计和事件，不隐含在密码重置中。离线迁移、导入与救援命令不依赖 Redis。
 
 ## 9. 常见故障
 
@@ -404,3 +420,18 @@ go run ./cmd/retention -config configs/config.yaml -apply -acknowledge=I_HAVE_BA
 ```
 
 > 该命令不随服务常驻，也不由容器自动执行；是否纳入定时任务由部署方按合规要求决定。所有写入与审计在同一事务提交，失败不会留下半匿名化账号。
+
+### 清理命令的退出状态与导出制品
+
+RETENTION_DAYS 仅在未设置时取默认值。空值、非正数、带单位、超出时间范围以及 limit 不在 1–1000 内均拒绝。逐项失败仍输出完整 JSON，命令以非零退出。保全项不属于失败。
+
+导出文件在下载期满后才可回收。该模式与账号匿名化分开，须挂载服务实际使用的同一 ARTIFACT_DIR，多个实例共用制品卷。先执行预演并核对 export_ids，确认备份和本地保留要求后才允许应用。
+
+    go run ./cmd/retention -expired-exports -limit 100
+    go run ./cmd/retention -expired-exports -limit 100 -apply -acknowledge=I_HAVE_BACKED_UP
+
+仅处理 ready 且已到期的任务及其唯一 UUID 文件。保留历史任务和审计。文件已缺失允许重试，路径异常、共享文件名、目录或软链接均不得删除。批量任务不会主动调度。
+
+### OIDC 数据保留
+
+账号匿名化先在事务内处理剩余会话及必要的撤权事件，再清除关联的同意、请求、授权码、刷新记录和授权。保留审计与 Outbox。独立执行 `go run ./cmd/retention -expired-oidc -retention-days 365 -limit 100` 可预演过期数据回收。仅处理过期时间已早于保留窗口且未受保全的同意请求、授权码、刷新记录与授权，按整批总条数限量。核对备份及保留要求后才可追加 `-apply -acknowledge=I_HAVE_BACKED_UP`。该模式与导出清理、保全操作互斥。

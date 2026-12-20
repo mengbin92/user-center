@@ -188,6 +188,11 @@ func TestOIDCConsentHandleRequiresTheOriginatingSession(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, h.do(http.MethodPost,
 		"/api/v1/me/oidc-requests/"+handle+":decide", map[string]any{"handle": handle, "approve": true}, "", true).Code)
 
+	// Even the same account must start again in a new browser session.
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	require.Equal(t, http.StatusNotFound, h.do(http.MethodGet, "/api/v1/me/oidc-requests/"+handle, nil, "", false).Code)
+	require.Equal(t, http.StatusNotFound, h.do(http.MethodPost, "/api/v1/me/oidc-requests/"+handle+":decide", map[string]any{"approve": true}, "", true).Code)
+
 	// A different signed-in user cannot see or consume another user's handle;
 	// the response is the same as for an unknown handle.
 	require.Equal(t, http.StatusOK, h.login("intruder", "InvitePass-123").Code)

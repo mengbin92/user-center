@@ -44,6 +44,8 @@ services:
     environment:
       CONF_PATH: /app/configs/config.docker.yaml
       DB_DRIVER: mysql
+      TENANT_SCHEMA_ISOLATION: "${TENANT_SCHEMA_ISOLATION:-0}"
+      TENANT_SCHEMA_PREFIX: "${TENANT_SCHEMA_PREFIX:-usercenter_org_}"
       DB_DSN: usercenter:${MYSQL_PASSWORD:?set MYSQL_PASSWORD}@tcp(mysql:3306)/usercenter?parseTime=true&loc=UTC&charset=utf8mb4
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}
       CSRF_SECRET: ${CSRF_SECRET:?set CSRF_SECRET}
@@ -61,6 +63,8 @@ services:
     environment:
       CONF_PATH: /app/configs/config.docker.yaml
       DB_DRIVER: mysql
+      TENANT_SCHEMA_ISOLATION: "${TENANT_SCHEMA_ISOLATION:-0}"
+      TENANT_SCHEMA_PREFIX: "${TENANT_SCHEMA_PREFIX:-usercenter_org_}"
       DB_DSN: usercenter:${MYSQL_PASSWORD:?set MYSQL_PASSWORD}@tcp(mysql:3306)/usercenter?parseTime=true&loc=UTC&charset=utf8mb4
       REDIS_ADDR: redis:6379
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET}

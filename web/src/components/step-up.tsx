@@ -47,11 +47,14 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   })
 
   const passwordAvailable = security.data?.password_available !== false
+  const totpEnabled = security.data?.totp_enabled === true
+  const passkeyOnly = security.data?.mfa_enabled === true && !totpEnabled
 
   const requestStepUp = useCallback(() => {
     return new Promise<boolean>((resolve) => {
       challengeVersion.current += 1
       resolver.current?.(false)
+      setBusy(false)
       setPassword('')
       setCode('')
       setError(null)
@@ -79,7 +82,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   }, [sessionGeneration, finish])
 
   const submit = async () => {
-    if (busy) return
+    if (busy || passkeyOnly) return
     if (!security.data) {
       setError('请先等待读取账号安全状态')
       return
@@ -88,7 +91,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
       setError('请输入当前密码')
       return
     }
-    if (!code.trim()) {
+    if (totpEnabled && !code.trim()) {
       setError('请输入动态验证码或恢复码')
       return
     }
@@ -99,7 +102,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     try {
       const reply = await api.me.verifySecurity({
         current_password: passwordAvailable ? password : '',
-        code: code.trim(),
+        code: totpEnabled ? code.trim() : '',
       })
       if (generation !== getSessionGeneration() || challenge !== challengeVersion.current) return
       if (!reply.verified) {
@@ -127,7 +130,7 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
         dismissible={!busy}
         onClose={() => finish(false)}
         title="需要近期安全验证"
-        description="该操作属于高风险变更。验证通过后本次操作会自动重试一次。"
+        description={passkeyOnly ? '请在安全中心使用已绑定的 Passkey 验证，再返回执行本次操作。' : '该操作属于高风险变更。验证通过后本次操作会自动重试一次。'}
         size="md"
         bodyClassName="space-y-3"
         footer={
@@ -140,37 +143,32 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
             >
               取消
             </Button>
-            <Button
+            {passkeyOnly ? (
+              <Link to="/account/security#passkey-verify" onClick={() => finish(false)} className="self-center text-sm font-medium text-indigo-700 underline">
+                使用 Passkey 验证
+              </Link>
+            ) : <Button
               variant="primary"
               size="sm"
               onClick={() => void submit()}
               loading={busy}
+              disabled={security.isPending}
               icon={<ShieldCheck className="h-3.5 w-3.5" />}
             >
               验证并继续
-            </Button>
+            </Button>}
           </>
         }
       >
-        {security.data?.mfa_enabled === false ? (
-          <InlineAlert tone="warning" title="当前账号尚未启用多因素认证">
-            高风险操作要求验证动态验证码。请先前往
-            <Link
-              to="/account/security"
-              className="mx-1 font-medium text-indigo-700 underline"
-              onClick={() => finish(false)}
-            >
-              安全中心
-            </Link>
-            启用 MFA，再重新执行此操作。
-          </InlineAlert>
-        ) : (
-          <InlineAlert tone="info" title={passwordAvailable ? "使用当前密码 + MFA 验证" : "使用第三方身份 + MFA 验证"}>
-            支持输入身份验证器 6 位动态码，或使用一枚未使用的恢复码。
+        {totpEnabled && (
+          <InlineAlert tone="info" title="验证第二因素">
+            请输入动态验证码或恢复码。使用 Passkey 的账号可前往
+            <Link to="/account/security#passkey-verify" onClick={() => finish(false)} className="mx-1 font-medium underline">安全中心</Link>
+            完成验证后再执行操作。
           </InlineAlert>
         )}
-        {!passwordAvailable ? <InlineAlert tone="info" title="使用已绑定的第三方身份验证">请先前往 <Link to="/account/security" onClick={() => finish(false)} className="font-medium underline">安全中心重新验证绑定身份</Link>，返回后输入动态码完成近期验证。</InlineAlert> : null}
-        {passwordAvailable ? <Field label="当前密码" htmlFor="step-up-password" required>
+        {!passkeyOnly && !passwordAvailable ? <InlineAlert tone="info" title="使用已绑定的第三方身份验证">请先前往 <Link to="/account/security" onClick={() => finish(false)} className="font-medium underline">安全中心重新验证绑定身份</Link>，再确认操作。</InlineAlert> : null}
+        {!passkeyOnly && passwordAvailable ? <Field label="当前密码" htmlFor="step-up-password" required>
           <Input
             id="step-up-password"
             type="password"
@@ -180,21 +178,20 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
             placeholder="输入当前登录密码"
           />
         </Field> : null}
-        <Field
+        {totpEnabled && <Field
           label="动态验证码 / 恢复码"
           htmlFor="step-up-code"
           required
-          hint="TOTP 6 位数字，或形如 XXXXX-XXXXX 的恢复码"
+          hint="输入 6 位动态验证码或形如 ABCD-EFGH 的恢复码"
         >
           <Input
             id="step-up-code"
-            inputMode="numeric"
             autoComplete="one-time-code"
             value={code}
             onChange={(event) => setCode(event.target.value)}
             placeholder="例如 123456"
           />
-        </Field>
+        </Field>}
         {error ? (
           <p className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
             {error}

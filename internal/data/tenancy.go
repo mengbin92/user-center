@@ -115,6 +115,30 @@ func (d *Data) TenantSchemaName(orgID int64) string {
 	return d.schemaPrefix() + strconv.FormatInt(orgID, 10)
 }
 
+func (d *Data) validateRegisteredSchemas() error {
+	rows, err := d.db.Model(&tenantSchemaPO{}).Select("organization_id", "schema_name").Rows()
+	if err != nil {
+		// The migration CLI opens the platform database before creating the registry.
+		var missing *driverMySQL.MySQLError
+		if errors.As(err, &missing) && missing.Number == 1146 || d.isSQLite() && err.Error() == "no such table: tenant_schemas" {
+			return nil
+		}
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if name != d.TenantSchemaName(id) {
+			return fmt.Errorf("configured tenant schema does not match its registration for organization %d", id)
+		}
+	}
+	return rows.Err()
+}
+
 func (d *Data) isSQLite() bool {
 	return d.driver == "sqlite" || d.driver == "sqlite3"
 }
@@ -328,7 +352,7 @@ func (d *Data) execTenantDDL(db *gorm.DB, file, schema string) error {
 
 // EnsureTenantSchema prepares the physical schema for one organization using
 // the checked-in DDL. It is idempotent and is the entry point of
-// cmd/tenant-schema and of organization creation once isolation is enabled.
+// cmd/tenant-schema and of SQLite organization creation in development.
 func (d *Data) EnsureTenantSchema(ctx context.Context, orgID int64) (string, error) {
 	if orgID <= 0 {
 		return "", fmt.Errorf("organization id must be positive")
@@ -370,9 +394,9 @@ func (d *Data) EnsureTenantSchema(ctx context.Context, orgID int64) (string, err
 	now := time.Now().UTC()
 	if err := registry.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "organization_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"status", "updated_at"}),
+		DoNothing: true,
 	}).Create(&tenantSchemaPO{
-		OrganizationID: orgID, SchemaName: name, Status: "ready",
+		OrganizationID: orgID, SchemaName: name, Status: "prepared",
 		CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		return "", fmt.Errorf("record tenant schema: %w", err)
@@ -436,14 +460,18 @@ func (d *Data) TenantSchemas() []string {
 	return out
 }
 
-// TenantOrganizationIDs returns every organization with a prepared schema,
+// TenantOrganizationIDs returns every organization with a verified schema,
 // ordered by id. Cross-tenant queries iterate this list.
 func (d *Data) TenantOrganizationIDs(ctx context.Context) ([]int64, error) {
+	return d.tenantOrganizationIDs(ctx, nil)
+}
+
+func (d *Data) tenantOrganizationIDs(ctx context.Context, tx biz.Tx) ([]int64, error) {
 	if !d.IsolationEnabled() {
 		return nil, nil
 	}
 	var ids []int64
-	err := d.db.WithContext(ctx).Model(&tenantSchemaPO{}).
+	err := d.dbOr(tx).WithContext(ctx).Model(&tenantSchemaPO{}).
 		Where("status = ?", "ready").Order("organization_id ASC").Pluck("organization_id", &ids).Error
 	return ids, err
 }
@@ -478,4 +506,86 @@ func (d *Data) PlatformDBName() (string, error) {
 		return "", err
 	}
 	return cfg.DBName, nil
+}
+
+// CheckTenantCutover is a server startup gate. Maintenance CLIs must be able to
+// open a partially migrated database without serving any requests from it.
+func (d *Data) CheckTenantCutover(ctx context.Context) error {
+	db := d.db.WithContext(ctx)
+	var count int64
+	if d.IsolationEnabled() {
+		if err := db.Table("organizations AS o").Joins("LEFT JOIN tenant_schemas AS t ON t.organization_id = o.id AND t.status = ?", "ready").Where("o.status = ? AND t.organization_id IS NULL", biz.OrgStatusActive).Count(&count).Error; err != nil {
+			return err
+		}
+	} else {
+		if err := db.Model(&tenantSchemaPO{}).Where("status = ?", "ready").Count(&count).Error; err != nil {
+			return err
+		}
+	}
+	if count > 0 {
+		return fmt.Errorf("tenant isolation configuration conflicts with %d organizations; verify cutover before serving", count)
+	}
+	return nil
+}
+
+// SQLite is local development only. Production DDL belongs to tenant-schema.
+func (d *Data) RequireTenantSchema(ctx context.Context, orgID int64) error {
+	if d.isSQLite() {
+		_, err := d.EnsureTenantSchema(ctx, orgID)
+		return err
+	}
+	var row tenantSchemaPO
+	err := d.db.WithContext(ctx).Where("organization_id = ? AND schema_name = ? AND status IN ?", orgID, d.TenantSchemaName(orgID), []string{"prepared", "ready"}).First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return biz.ConflictCode("TENANT_SCHEMA_PENDING", fmt.Sprintf("组织 %d 已预留，等待建库后请用相同组织代码重试", orgID))
+	}
+	return err
+}
+
+func (d *Data) ActivateTenant(ctx context.Context, tx biz.Tx, orgID int64, retired bool) error {
+	if tx == nil {
+		return errors.New("tenant activation requires a transaction")
+	}
+	db := d.dbOr(tx).WithContext(ctx)
+	now := time.Now().UTC()
+	values := map[string]any{"status": "ready", "updated_at": now}
+	if retired {
+		values["platform_retired_at"] = now
+	}
+	res := db.Model(&tenantSchemaPO{}).Where("organization_id = ? AND schema_name = ? AND status IN ?", orgID, d.TenantSchemaName(orgID), []string{"prepared", "ready"}).Updates(values)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		q := db.Where("organization_id = ? AND schema_name = ? AND status = ?", orgID, d.TenantSchemaName(orgID), "ready")
+		if retired {
+			q = q.Where("platform_retired_at IS NOT NULL")
+		}
+		return q.First(&tenantSchemaPO{}).Error
+	}
+	return nil
+}
+
+// Attach only on a pinned connection for queries/commits spanning both databases.
+func (d *Data) withTenantTables(ctx context.Context, orgID int64, fn func(*gorm.DB, string) error) error {
+	if orgID <= 0 || d.IsolationEnabled() && tenant.From(ctx) != orgID {
+		return biz.ErrResourceNotFound
+	}
+	db := d.db.WithContext(ctx)
+	if !d.IsolationEnabled() {
+		return fn(db, "")
+	}
+	if !d.isSQLite() {
+		return fn(db, d.TenantSchemaName(orgID)+".")
+	}
+	file := url.URL{Scheme: "file", Path: filepath.Join(d.tenantDir, fmt.Sprintf("tenant_%d.db", orgID)), RawQuery: "mode=rw"}
+	return db.Connection(func(conn *gorm.DB) (err error) {
+		if err = conn.Exec("ATTACH DATABASE ? AS current_tenant", file.String()).Error; err != nil {
+			return err
+		}
+		defer func() {
+			err = errors.Join(err, conn.WithContext(context.WithoutCancel(ctx)).Exec("DETACH DATABASE current_tenant").Error)
+		}()
+		return fn(conn, "current_tenant.")
+	})
 }

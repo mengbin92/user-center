@@ -127,7 +127,7 @@ func TestSessionAndCatalogRepos(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, roles)
 	revoked := now
-	require.NoError(t, sessions.Revoke(ctx, nil, "sess-1", &revoked))
+	require.NoError(t, sessions.Revoke(ctx, nil, s.UserID, []string{"sess-1"}, revoked))
 	got, err := sessions.Get(ctx, nil, "sess-1")
 	require.NoError(t, err)
 	require.False(t, got.Valid(time.Now().UTC()))

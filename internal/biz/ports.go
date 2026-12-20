@@ -15,17 +15,18 @@ type TxManager interface {
 	InTx(context.Context, func(context.Context, Tx) error) error
 }
 
-// TenantProvisioner prepares the physical schema of one organization. It lives
-// behind an interface so biz never imports the data layer; the data
-// implementation returns an error when schema isolation is disabled.
+// TenantProvisioner checks the cutover gate and publishes a prepared tenant in the activation transaction.
 type TenantProvisioner interface {
 	IsolationEnabled() bool
-	EnsureTenantSchema(context.Context, int64) (string, error)
+	RequireTenantSchema(context.Context, int64) error
+	ActivateTenant(context.Context, Tx, int64, bool) error
+	CheckTenantCutover(context.Context) error
 }
 
 type UserRepo interface {
 	Create(context.Context, Tx, *User) (*User, error)
 	Get(context.Context, Tx, int64) (*User, error)
+	GetMany(context.Context, []int64) (map[int64]*User, error)
 	// LockUser takes a row lock on the user for the life of tx. It exists so a
 	// per-user invariant (the concurrent-session cap) is serialised across
 	// instances: counting rows and inserting one is only atomic if every writer
@@ -98,8 +99,9 @@ type SessionRepo interface {
 	Get(context.Context, Tx, string) (*Session, error)
 	ListByUser(context.Context, Tx, int64) ([]*Session, error)
 	Touch(context.Context, Tx, string, time.Time, time.Time) error
-	Revoke(context.Context, Tx, string, *time.Time) error
-	RevokeAllForUser(context.Context, Tx, int64, *time.Time) error
+	Revoke(context.Context, Tx, int64, []string, time.Time) error
+	SetOIDCSID(context.Context, Tx, string, string) error
+	GetByIDForUpdate(context.Context, Tx, string) (*Session, error)
 	CountActive(context.Context, Tx) (int64, error)
 	ListActiveRoleIDs(context.Context, Tx, string) ([]int64, error)
 	SetActiveRoleIDs(context.Context, Tx, string, []int64, uint64) error
@@ -197,6 +199,7 @@ type IAMRepo interface {
 	ListAssignmentsForRole(context.Context, Tx, int64) ([]*Assignment, error)
 	ListRoleMembers(context.Context, Tx, int64) ([]RoleMember, error)
 	CountActiveAssignmentsForRole(context.Context, Tx, int64) (int64, error)
+	CountAssignedUsers(context.Context, []int64, time.Time) (int64, error)
 	ListAllRolesWithGrants(context.Context, Tx) ([]*Role, error)
 	ListAssignments(context.Context, Tx, AssignmentFilter) ([]*AssignmentItem, int64, error)
 	// ListConstraints is context-scoped on purpose. A "return everything" default
@@ -281,13 +284,19 @@ type AssignmentItem struct {
 	RoleName    string
 }
 
+type WebhookSender interface {
+	Configured() bool
+	Send(context.Context, string, string, []byte) error
+}
+
 type OutboxRepo interface {
 	Append(context.Context, Tx, *Event) error
 	PendingEventsForClient(context.Context, Tx, *IntegrationClient, int) ([]*Event, error)
 	EnsureDelivery(context.Context, Tx, string, string, time.Time) error
 	DueDeliveries(context.Context, Tx, time.Time, int) ([]*Delivery, error)
 	ListDeliveries(context.Context, Tx, string, int, int) ([]*Delivery, int64, error)
-	RetryDelivery(context.Context, Tx, string, string) error
+	GetEvent(context.Context, Tx, string) (*Event, error)
+	RetryDelivery(context.Context, Tx, string, string, uint64) error
 	MarkDelivered(context.Context, *Delivery, time.Time) error
 	MarkRetry(context.Context, *Delivery, time.Time, string) error
 }
@@ -325,9 +334,11 @@ type SecretBox interface {
 }
 
 type OIDCClientRepo interface {
+	ReadOIDCSnapshot(context.Context, func(context.Context, Tx) error) error
 	ListOIDCClients(context.Context, Tx) ([]*OIDCClient, error)
 	GetOIDCClient(context.Context, Tx, int64) (*OIDCClient, error)
 	GetOIDCClientByClientID(context.Context, Tx, string) (*OIDCClient, error)
+	LockOIDCClient(context.Context, Tx, string) (*OIDCClient, error)
 	CreateOIDCClient(context.Context, Tx, *OIDCClient) (*OIDCClient, error)
 	UpdateOIDCClient(context.Context, Tx, *OIDCClient, uint64) (*OIDCClient, error)
 	RotateOIDCClientSecret(context.Context, Tx, int64, string, uint64) (*OIDCClient, error)
@@ -336,16 +347,25 @@ type OIDCClientRepo interface {
 
 type OIDCCodeRepo interface {
 	CreateOIDCCode(context.Context, Tx, *OIDCCode) error
+	OIDCTokenSource(context.Context, string, string, bool) (int64, string, error)
 	ConsumeOIDCCode(context.Context, Tx, string, string, string, time.Time) (*OIDCCode, error)
 	CreateOIDCRefreshToken(context.Context, Tx, *OIDCRefreshToken) error
 	ConsumeOIDCRefreshToken(context.Context, Tx, string, string, time.Time) (*OIDCRefreshToken, error)
-	RevokeOIDCGrants(context.Context, Tx, string, int64, time.Time) error
+	RevokeOIDCCredentials(context.Context, Tx, string, int64, time.Time) error
+	CreateOIDCGrant(context.Context, Tx, *OIDCGrant) error
+	GetOIDCGrant(context.Context, Tx, string) (*OIDCGrant, error)
+	RevokeOIDCGrantByRef(context.Context, Tx, string, string, int64, time.Time) (*OIDCGrant, error)
+	RevokeOIDCGrantsBySessionIDs(context.Context, Tx, []string, time.Time) ([]*OIDCGrant, error)
+	RevokeOIDCGrantsByUserClient(context.Context, Tx, string, int64, time.Time) ([]*OIDCGrant, error)
 }
 
 // OIDCConsentRepo owns granted scopes and the parked authorize requests.
 // RetentionRepo owns the personal-data cleanup primitives. All writes take a
 // transaction so anonymization, purges, audit and event commit atomically.
 type RetentionRepo interface {
+	ExpireOIDC(context.Context, Tx, time.Time, int, bool) (int64, error)
+	ExpiredExports(context.Context, time.Time, int) ([]*ExportJob, error)
+	ExpireExport(context.Context, Tx, *ExportJob, time.Time, string) (bool, error)
 	ListRetentionCandidates(context.Context, Tx, time.Time, int) ([]*User, error)
 	HasLegalHold(context.Context, Tx, int64) (bool, error)
 	AddLegalHold(context.Context, Tx, *LegalHold) error
@@ -367,6 +387,7 @@ type WebAuthnRepo interface {
 	Create(context.Context, Tx, *WebAuthnCredential) (*WebAuthnCredential, error)
 	UpdateSignCount(context.Context, Tx, int64, uint32, *time.Time, uint64) error
 	Delete(context.Context, Tx, int64, int64) error
+	DeleteAllForUser(context.Context, Tx, int64) error
 }
 
 type OIDCConsentRepo interface {
@@ -396,6 +417,7 @@ type OrganizationRepo interface {
 	GetOrganizationByCode(context.Context, Tx, string) (*Organization, error)
 	ListOrganizationsForUser(context.Context, Tx, int64) ([]*Organization, error)
 	ListAllOrganizations(context.Context, Tx, string) ([]*Organization, error)
+	ListOrganizationIDsForIAMBackfill(context.Context) ([]int64, error)
 	UpdateOrganization(context.Context, Tx, *Organization, uint64) (*Organization, error)
 	ArchiveOrganization(context.Context, Tx, int64, uint64) error
 	CountOrganizations(context.Context, Tx) (int64, error)

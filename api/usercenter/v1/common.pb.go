@@ -39,8 +39,10 @@ type User struct {
 	ArchivedAt      string     `protobuf:"bytes,11,opt,name=archived_at,json=archivedAt,proto3" json:"archived_at,omitempty"`
 	MfaEnabled      bool       `protobuf:"varint,12,opt,name=mfa_enabled,json=mfaEnabled,proto3" json:"mfa_enabled,omitempty"`
 	Roles           []*RoleRef `protobuf:"bytes,13,rep,name=roles,proto3" json:"roles,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// CreateUser only. sent, failed or not_requested. Sent means accepted by the delivery channel.
+	ActivationStatus string `protobuf:"bytes,14,opt,name=activation_status,json=activationStatus,proto3" json:"activation_status,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *User) Reset() {
@@ -162,6 +164,13 @@ func (x *User) GetRoles() []*RoleRef {
 		return x.Roles
 	}
 	return nil
+}
+
+func (x *User) GetActivationStatus() string {
+	if x != nil {
+		return x.ActivationStatus
+	}
+	return ""
 }
 
 type RoleRef struct {
@@ -935,15 +944,16 @@ func (x *PermissionSummary) GetScope() string {
 }
 
 type ExportJob struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Kind            string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	Status          string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
-	RequestedFields string                 `protobuf:"bytes,4,opt,name=requested_fields,json=requestedFields,proto3" json:"requested_fields,omitempty"`
-	ArtifactName    string                 `protobuf:"bytes,5,opt,name=artifact_name,json=artifactName,proto3" json:"artifact_name,omitempty"`
-	ExpiresAt       string                 `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	CreatedAt       string                 `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	Error           string                 `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Kind  string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	// A retired artifact keeps its job with status expired.
+	Status          string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	RequestedFields string `protobuf:"bytes,4,opt,name=requested_fields,json=requestedFields,proto3" json:"requested_fields,omitempty"`
+	ArtifactName    string `protobuf:"bytes,5,opt,name=artifact_name,json=artifactName,proto3" json:"artifact_name,omitempty"`
+	ExpiresAt       string `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedAt       string `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Error           string `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1038,7 +1048,7 @@ var File_api_usercenter_v1_common_proto protoreflect.FileDescriptor
 
 const file_api_usercenter_v1_common_proto_rawDesc = "" +
 	"\n" +
-	"\x1eapi/usercenter/v1/common.proto\x12\x11api.usercenter.v1\"\xa3\x03\n" +
+	"\x1eapi/usercenter/v1/common.proto\x12\x11api.usercenter.v1\"\xd0\x03\n" +
 	"\x04User\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\busername\x18\x02 \x01(\tR\busername\x12!\n" +
@@ -1057,7 +1067,8 @@ const file_api_usercenter_v1_common_proto_rawDesc = "" +
 	"archivedAt\x12\x1f\n" +
 	"\vmfa_enabled\x18\f \x01(\bR\n" +
 	"mfaEnabled\x120\n" +
-	"\x05roles\x18\r \x03(\v2\x1a.api.usercenter.v1.RoleRefR\x05roles\"A\n" +
+	"\x05roles\x18\r \x03(\v2\x1a.api.usercenter.v1.RoleRefR\x05roles\x12+\n" +
+	"\x11activation_status\x18\x0e \x01(\tR\x10activationStatus\"A\n" +
 	"\aRoleRef\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +

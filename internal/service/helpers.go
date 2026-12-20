@@ -238,3 +238,17 @@ func fingerprintOf(parts ...any) string {
 }
 
 func join(v []string) string { return strings.Join(v, ",") }
+
+func permissionSummaries(grants []biz.AuthorizationGrant) []*usercv1.PermissionSummary {
+	seen := make(map[[3]string]bool)
+	var out []*usercv1.PermissionSummary
+	for _, g := range grants {
+		key := [3]string{g.Operation, g.Effect, g.Scope}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, &usercv1.PermissionSummary{Operation: g.Operation, Effect: g.Effect, Scope: g.Scope})
+	}
+	return out
+}

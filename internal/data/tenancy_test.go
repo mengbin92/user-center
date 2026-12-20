@@ -72,6 +72,31 @@ func TestTenantSchemaConfigurationRejectsInvalidNamespaces(t *testing.T) {
 	require.NoError(t, validateTenantMySQLSource("user@tcp(localhost)/usercenter", ""))
 }
 
+func TestTenantSchemaPrefixMustMatchReadyRegistrationsOnStartup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "platform.db")
+	d := openTenantTestData(t, path, true)
+	_, err := d.EnsureTenantSchema(t.Context(), 7)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		prefix string
+		ok     bool
+	}{{defaultSchemaPrefix, true}, {"different_", false}} {
+		cfg := &conf.Data{
+			Database: &conf.Database{Driver: "sqlite", Source: path},
+			Tenancy:  &conf.Tenancy{SchemaIsolation: true, SchemaPrefix: tc.prefix},
+		}
+		_, cleanup, err := NewData(cfg, &conf.Security{}, zap.NewNop())
+		if cleanup != nil {
+			t.Cleanup(cleanup)
+		}
+		if tc.ok {
+			require.NoError(t, err)
+		} else {
+			require.ErrorContains(t, err, "configured tenant schema does not match")
+		}
+	}
+}
+
 func TestTenantSchemasArePhysicallySeparate(t *testing.T) {
 	d := newTenantTestData(t, true)
 	ctx := context.Background()

@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -67,7 +68,7 @@ func (r *organizationRepo) ListOrganizationsForUser(ctx context.Context, tx biz.
 	if !r.d.IsolationEnabled() {
 		return r.listOrganizationsForUser(ctx, tx, userID)
 	}
-	ids, err := r.d.TenantOrganizationIDs(ctx)
+	ids, err := r.d.tenantOrganizationIDs(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -132,11 +133,22 @@ func (r *organizationRepo) ListAllOrganizations(ctx context.Context, tx biz.Tx, 
 	if err := db.Order("id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	ready, err := r.d.tenantOrganizationIDs(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	platformCtx := tenant.With(ctx, 0)
 	out := make([]*biz.Organization, 0, len(rows))
 	for i := range rows {
 		org := orgToBiz(&rows[i])
-		_ = r.d.dbOr(tx).WithContext(ctx).Model(&organizationMemberPO{}).
-			Where("organization_id = ? AND status = ?", org.ID, biz.OrgMemberActive).Count(&org.MemberCount).Error
+		orgCtx := platformCtx
+		if _, ok := slices.BinarySearch(ready, org.ID); ok {
+			orgCtx = tenant.With(ctx, org.ID)
+		}
+		org.MemberCount, err = r.CountActiveMembers(orgCtx, tx, org.ID)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, org)
 	}
 	return out, nil
@@ -179,6 +191,16 @@ func (r *organizationRepo) CountOrganizations(ctx context.Context, tx biz.Tx) (i
 	var n int64
 	err := r.d.dbOr(tx).WithContext(ctx).Model(&organizationPO{}).Count(&n).Error
 	return n, err
+}
+
+func (r *organizationRepo) ListOrganizationIDsForIAMBackfill(ctx context.Context) ([]int64, error) {
+	q := r.d.db.WithContext(ctx).Model(&organizationPO{}).Where("organizations.status <> ?", biz.OrgStatusProvisioning)
+	if r.d.IsolationEnabled() {
+		q = q.Joins("JOIN tenant_schemas AS t ON t.organization_id = organizations.id AND t.status = ?", "ready")
+	}
+	var ids []int64
+	err := q.Order("organizations.id").Pluck("organizations.id", &ids).Error
+	return ids, err
 }
 
 func (r *organizationRepo) GetMember(ctx context.Context, tx biz.Tx, orgID, userID int64) (*biz.OrganizationMember, error) {
@@ -461,24 +483,11 @@ func (r *organizationRepo) CountOwnedOrganizations(ctx context.Context, tx biz.T
 	db := r.d.dbOr(tx).WithContext(ctx)
 	q := db.Model(&organizationPO{}).Where("created_by = ?", userID)
 	if !includeArchived {
-		q = q.Where("status = ?", biz.OrgStatusActive)
-	}
-	// MySQL: lock the owner's organization rows so two concurrent creates
-	// cannot both pass the quota check. SQLite (tests/dev) has no row locks and
-	// uses a plain count instead.
-	if db.Dialector.Name() == "mysql" {
-		var rows []organizationPO
-		lock := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("created_by = ?", userID)
-		if !includeArchived {
-			lock = lock.Where("status = ?", biz.OrgStatusActive)
-		}
-		if err := lock.Find(&rows).Error; err != nil {
-			return 0, err
-		}
-		return int64(len(rows)), nil
+		q = q.Where("status IN ?", []string{biz.OrgStatusActive, biz.OrgStatusProvisioning})
 	}
 	var n int64
-	return n, q.Count(&n).Error
+	err := q.Count(&n).Error
+	return n, err
 }
 
 // --- invitations ---
@@ -653,14 +662,18 @@ func (r *organizationRepo) listOrganizationsForUserSQLite(ctx context.Context, t
 		roles[m.OrganizationID] = m.Role
 	}
 	var orgs []organizationPO
-	if err := r.d.db.WithContext(ctx).Where("id IN ? AND status = ?", ids, biz.OrgStatusActive).Find(&orgs).Error; err != nil {
+	if err := r.d.dbOr(tx).WithContext(ctx).Where("id IN ? AND status = ?", ids, biz.OrgStatusActive).Find(&orgs).Error; err != nil {
 		return nil, err
 	}
 	out := make([]*biz.Organization, 0, len(orgs))
 	for i := range orgs {
 		org := orgToBiz(&orgs[i])
 		org.Role = roles[org.ID]
-		org.MemberCount, _ = r.CountActiveMembers(ctx, tx, org.ID)
+		count, err := r.CountActiveMembers(ctx, tx, org.ID)
+		if err != nil {
+			return nil, err
+		}
+		org.MemberCount = count
 		out = append(out, org)
 	}
 	return out, nil

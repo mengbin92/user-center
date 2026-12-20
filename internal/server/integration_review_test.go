@@ -12,6 +12,7 @@ import (
 	usercv1 "github.com/mengbin92/user-center/api/usercenter/v1"
 	"github.com/mengbin92/user-center/internal/biz"
 	"github.com/mengbin92/user-center/internal/conf"
+	"github.com/mengbin92/user-center/internal/data"
 	"github.com/mengbin92/user-center/internal/server"
 	"github.com/mengbin92/user-center/internal/service"
 	"github.com/stretchr/testify/require"
@@ -160,7 +161,7 @@ func TestOutboxRetainsBacklogBeyondNewestPage(t *testing.T) {
 	for i := 0; i < 205; i++ {
 		require.NoError(t, h.svc.Outbox.Append(context.Background(), nil, &biz.Event{EventID: "backlog-" + strconv.Itoa(i), EventType: "review.backlog", AggregateType: "user", AggregateID: 1, AggregateRevision: 1, SchemaVersion: 1, Payload: "{}", OccurredAt: client.CreatedAt.Add(time.Duration(i+1) * time.Millisecond)}))
 	}
-	worker := biz.NewIntegrationAdminUsecase(h.svc)
+	worker := biz.NewIntegrationAdminUsecase(h.svc, data.NewWebhookSender())
 	for i := 0; i < 5; i++ {
 		require.NoError(t, worker.Dispatch(context.Background()))
 	}

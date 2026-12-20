@@ -17,14 +17,23 @@ func NewIntegrationClientRepo(d *Data) biz.IntegrationClientRepo {
 	return &integrationClientRepo{d: d}
 }
 
+// Malformed JSON must not authorize a partially decoded entry.
+func integrationList(raw string) []string {
+	var list []string
+	if raw == "" || jsonx.Unmarshal([]byte(raw), &list) != nil {
+		return nil
+	}
+	return list
+}
+
 func integrationClientToBiz(p *integrationClientPO) *biz.IntegrationClient {
-	var methods, events []string
-	_ = jsonx.Unmarshal([]byte(p.AllowedMethods), &methods)
-	_ = jsonx.Unmarshal([]byte(p.EventSubscriptions), &events)
+	methods := integrationList(p.AllowedMethods)
+	events := integrationList(p.EventSubscriptions)
+	oidcIDs := integrationList(p.OIDCClientIDs)
 	return &biz.IntegrationClient{
 		ID: p.ID, ClientID: p.ClientID, Code: p.Code, ServiceOwner: p.ServiceOwner,
 		Status: p.Status, CredentialHash: p.CredentialHash, CredentialVersion: p.CredentialVersion,
-		AllowedMethods: methods, EventSubscriptions: events, CallbackURL: p.CallbackURL,
+		AllowedMethods: methods, EventSubscriptions: events, OIDCClientIDs: oidcIDs, CallbackURL: p.CallbackURL,
 		ExpiresAt: p.ExpiresAt, Revision: p.Revision, CreatedAt: p.CreatedAt.UTC(),
 	}
 }
@@ -62,6 +71,9 @@ func (r *integrationClientRepo) GetByClientID(ctx context.Context, tx biz.Tx, cl
 	if err != nil {
 		return nil, err
 	}
+	if p.ClientID != clientID {
+		return nil, biz.ErrResourceNotFound
+	}
 	return integrationClientToBiz(&p), nil
 }
 
@@ -69,10 +81,11 @@ func (r *integrationClientRepo) Create(ctx context.Context, tx biz.Tx, c *biz.In
 	now := time.Now().UTC()
 	methods, _ := jsonx.Marshal(c.AllowedMethods)
 	events, _ := jsonx.Marshal(c.EventSubscriptions)
+	oidcIDs, _ := jsonx.Marshal(c.OIDCClientIDs)
 	p := &integrationClientPO{
 		ClientID: c.ClientID, Code: c.Code, ServiceOwner: c.ServiceOwner, Status: c.Status,
 		CredentialHash: c.CredentialHash, CredentialVersion: 1,
-		AllowedMethods: string(methods), EventSubscriptions: string(events),
+		AllowedMethods: string(methods), EventSubscriptions: string(events), OIDCClientIDs: string(oidcIDs),
 		CallbackURL: c.CallbackURL, ExpiresAt: c.ExpiresAt, Revision: 1,
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -88,9 +101,10 @@ func (r *integrationClientRepo) Create(ctx context.Context, tx biz.Tx, c *biz.In
 func (r *integrationClientRepo) Update(ctx context.Context, tx biz.Tx, c *biz.IntegrationClient, expected uint64) (*biz.IntegrationClient, error) {
 	methods, _ := jsonx.Marshal(c.AllowedMethods)
 	events, _ := jsonx.Marshal(c.EventSubscriptions)
+	oidcIDs, _ := jsonx.Marshal(c.OIDCClientIDs)
 	return r.updateState(ctx, tx, c.ID, expected, map[string]any{
 		"allowed_methods": string(methods), "event_subscriptions": string(events),
-		"callback_url": c.CallbackURL,
+		"oidc_client_ids": string(oidcIDs), "callback_url": c.CallbackURL,
 	})
 }
 

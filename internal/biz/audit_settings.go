@@ -2,6 +2,7 @@ package biz
 
 import (
 	"context"
+	"errors"
 	"net/mail"
 	"strings"
 )
@@ -21,10 +22,10 @@ func (uc *AuditUsecase) Get(ctx context.Context, actor ActorContext, id string) 
 		return nil, err
 	}
 	e, err := uc.Audit.Get(ctx, nil, id)
-	if err != nil {
-		return nil, ErrResourceNotFound
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return nil, ErrDependency
 	}
-	return e, nil
+	return e, err
 }
 
 func (uc *AuditUsecase) Export(ctx context.Context, actor ActorContext, filter AuditFilter, fields []string, reason string) (*ExportJob, error) {
@@ -60,6 +61,9 @@ func (uc *SettingsUsecase) UpdateAuth(ctx context.Context, actor ActorContext, i
 	if err != nil {
 		return nil, ErrDependency
 	}
+	if before.Revision != expected {
+		return nil, ConflictRevision(before.Revision)
+	}
 	merged := *before
 	if fields["registration_enabled"] {
 		merged.RegistrationEnabled = in.RegistrationEnabled
@@ -83,6 +87,12 @@ func (uc *SettingsUsecase) UpdateAuth(ctx context.Context, actor ActorContext, i
 		merged.AllowedEmailDomains = in.AllowedEmailDomains
 	}
 	if fields["providers"] {
+		for _, provider := range in.Providers {
+			alreadyAllowed := len(before.Providers) > 0 && oauthProviderEnabled(before.Providers, provider)
+			if provider != ProvidersDisabledAll && uc.OAuth[provider] == nil && !alreadyAllowed {
+				return nil, Validation("登录提供方尚未配置: " + provider)
+			}
+		}
 		merged.Providers = in.Providers
 	}
 	if fields["password_min_classes"] {
@@ -118,14 +128,6 @@ func (uc *SettingsUsecase) UpdateAuth(ctx context.Context, actor ActorContext, i
 	}
 	if in.IdleTimeoutMinutes < 5 || in.IdleTimeoutMinutes > in.SessionTTLMinutes {
 		return nil, Validation("闲置超时不能大于会话有效期")
-	}
-	for _, provider := range in.Providers {
-		if provider == ProvidersDisabledAll {
-			continue
-		}
-		if uc.OAuth[provider] == nil {
-			return nil, Validation("登录提供方尚未配置: " + provider)
-		}
 	}
 	for i, domain := range in.AllowedEmailDomains {
 		domain = strings.ToLower(strings.TrimSpace(domain))

@@ -43,6 +43,7 @@ type OIDCClientInput struct {
 	Scopes                 []string
 	Public                 bool
 	RequirePKCE            bool
+	SessionBound           *bool
 	AccessTTL              int
 	RefreshTTL             int
 }
@@ -112,7 +113,7 @@ func (uc *OIDCUsecase) Discovery() map[string]any {
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post", "none"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
-		"claims_supported":                      []string{"sub", "name", "preferred_username", "email", "email_verified", "auth_time"},
+		"claims_supported":                      []string{"sub", "name", "preferred_username", "email", "email_verified", "auth_time", "sid", "grant_ref", "identity_version"},
 	}
 }
 
@@ -258,7 +259,7 @@ func (uc *OIDCUsecase) CreateClient(ctx context.Context, actor ActorContext, in 
 	client := &OIDCClient{
 		ClientID: "oidc_" + rawID, Name: in.Name, ServiceOwner: in.ServiceOwner,
 		Status: "active", RedirectURIs: in.RedirectURIs, PostLogoutRedirectURIs: in.PostLogoutRedirectURIs, Scopes: scopes,
-		Public: in.Public, RequirePKCE: in.RequirePKCE, AccessTTL: in.AccessTTL, RefreshTTL: in.RefreshTTL,
+		Public: in.Public, RequirePKCE: in.RequirePKCE, SessionBound: in.SessionBound != nil && *in.SessionBound, AccessTTL: in.AccessTTL, RefreshTTL: in.RefreshTTL,
 	}
 	secret := ""
 	if !in.Public {
@@ -278,7 +279,7 @@ func (uc *OIDCUsecase) CreateClient(ctx context.Context, actor ActorContext, in 
 			return err
 		}
 		created = row
-		return uc.audit(ctx, tx, actor, "oidc.client.create", row.ClientID, "{}", "{}", "{}", reason, "success")
+		return uc.audit(ctx, tx, actor, "oidc.client.create", row.ClientID, "{}", string(mustJSON(map[string]bool{"session_bound": row.SessionBound})), "{}", reason, "success")
 	})
 	if err != nil {
 		return nil, err
@@ -311,6 +312,9 @@ func (uc *OIDCUsecase) UpdateClient(ctx context.Context, actor ActorContext, id 
 	if existing.Public {
 		existing.RequirePKCE = true
 	}
+	if in.SessionBound != nil {
+		existing.SessionBound = *in.SessionBound
+	}
 	existing.AccessTTL, existing.RefreshTTL = in.AccessTTL, in.RefreshTTL
 	var updated *OIDCClient
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
@@ -322,7 +326,7 @@ func (uc *OIDCUsecase) UpdateClient(ctx context.Context, actor ActorContext, id 
 			return err
 		}
 		updated = row
-		return uc.audit(ctx, tx, actor, "oidc.client.update", row.ClientID, "{}", "{}", "{}", reason, "success")
+		return uc.audit(ctx, tx, actor, "oidc.client.update", row.ClientID, "{}", string(mustJSON(map[string]bool{"session_bound": row.SessionBound})), "{}", reason, "success")
 	})
 	if err != nil {
 		return nil, err
@@ -518,12 +522,32 @@ func (uc *OIDCUsecase) AuthorizeRequest(ctx context.Context, actor ActorContext,
 	// silently granting.
 	var target string
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		current, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, req.ClientID)
+		current, err := uc.OIDCClients.LockOIDCClient(ctx, tx, req.ClientID)
 		if err != nil {
 			return ErrDependency
 		}
 		if current.Status != "active" || current.Revision != client.Revision {
 			return oidcErr("invalid_request", "client configuration changed", 400)
+		}
+		sess, err := uc.lockOIDCActor(ctx, tx, actor)
+		if err != nil {
+			if errors.Is(err, ErrDependency) {
+				return err
+			}
+			return oidcErr("login_required", "user session is no longer valid", 401)
+		}
+		sessionID := ""
+		if current.SessionBound {
+			if sess.OIDCSID == "" {
+				raw, err := newToken(16)
+				if err != nil {
+					return ErrDependency
+				}
+				if err := uc.Sessions.SetOIDCSID(ctx, tx, sess.ID, "sid_"+raw); err != nil {
+					return ErrDependency
+				}
+			}
+			sessionID = sess.ID
 		}
 		needConsent, err := uc.consentRequired(ctx, tx, current, actor.User.ID, scopes, slices.Contains(prompts, "consent"))
 		if err != nil {
@@ -543,8 +567,8 @@ func (uc *OIDCUsecase) AuthorizeRequest(ctx context.Context, actor ActorContext,
 		}
 		code := &OIDCCode{
 			CodeHash: HashToken(rawCode), ClientID: current.ClientID, UserID: actor.User.ID,
-			IdentityVersion: actor.User.IdentityVersion,
-			RedirectURI:     redirect, Scope: scope, Nonce: req.Nonce,
+			IdentityVersion: actor.User.IdentityVersion, SessionID: sessionID,
+			RedirectURI: redirect, Scope: scope, Nonce: req.Nonce,
 			CodeChallenge: challenge, CodeChallengeMethod: method,
 			AuthTime: authTime.UTC(), ExpiresAt: uc.Clock.Now().Add(5 * time.Minute).UTC(),
 		}
@@ -578,10 +602,39 @@ func appendQuery(raw string, values map[string]string) string {
 func (uc *OIDCUsecase) Token(ctx context.Context, req OIDCTokenRequest) (map[string]any, error) {
 	var response map[string]any
 	var committedError error
+	var userID int64
+	var sourceID string
+	var lookupErr error
+	if req.GrantType == "authorization_code" && req.Code != "" && req.RedirectURI != "" {
+		userID, sourceID, lookupErr = uc.OIDCCodes.OIDCTokenSource(ctx, req.ClientID, HashToken(req.Code), false)
+	} else if req.GrantType == "refresh_token" && req.RefreshToken != "" {
+		userID, sourceID, lookupErr = uc.OIDCCodes.OIDCTokenSource(ctx, req.ClientID, HashToken(req.RefreshToken), true)
+	}
 	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		client, err := uc.authenticateClient(ctx, tx, req.ClientID, req.ClientSecret)
 		if err != nil {
 			return err
+		}
+		if lookupErr != nil && !errors.Is(lookupErr, ErrOIDCInvalidGrant) {
+			return ErrDependency
+		}
+		if lookupErr != nil {
+			return oidcErr("invalid_grant", "credential is invalid", 400)
+		}
+		var source *Session
+		if userID > 0 {
+			if err := uc.Users.LockUser(ctx, tx, userID); err != nil {
+				if errors.Is(err, ErrUserNotFound) {
+					return oidcErr("invalid_grant", "user is unavailable", 400)
+				}
+				return ErrDependency
+			}
+			if sourceID != "" {
+				source, err = uc.Sessions.GetByIDForUpdate(ctx, tx, sourceID)
+				if err != nil && !errors.Is(err, ErrResourceNotFound) {
+					return ErrDependency
+				}
+			}
 		}
 		now := uc.Clock.Now().UTC()
 		switch req.GrantType {
@@ -596,6 +649,9 @@ func (uc *OIDCUsecase) Token(ctx context.Context, req OIDCTokenRequest) (map[str
 				}
 				return oidcErr("invalid_grant", "authorization code is invalid, used or expired", 400)
 			}
+			if code.UserID != userID || code.SessionID != sourceID {
+				return oidcErr("invalid_grant", "invalid code source", 400)
+			}
 			if !slices.Contains(client.RedirectURIs, code.RedirectURI) {
 				return oidcErr("invalid_grant", "redirect_uri is no longer registered", 400)
 			}
@@ -606,7 +662,42 @@ func (uc *OIDCUsecase) Token(ctx context.Context, req OIDCTokenRequest) (map[str
 			} else if req.CodeVerifier != "" || client.Public || client.RequirePKCE {
 				return oidcErr("invalid_grant", "PKCE verification failed", 400)
 			}
-			response, err = uc.issueTokens(ctx, tx, client, code.UserID, code.IdentityVersion, code.Scope, code.Nonce, code.AuthTime, "", time.Time{})
+			sid, grantRef := "", ""
+			var grantExpiry time.Time
+			if client.SessionBound || code.SessionID != "" {
+				if !validBoundSession(source, code.SessionID, userID, code.IdentityVersion, now) {
+					return oidcErr("invalid_grant", "source session is no longer valid", 400)
+				}
+				rawGrant, err := newToken(16)
+				if err != nil {
+					return ErrDependency
+				}
+				sid = source.OIDCSID
+				grantRef = boundGrantPrefix + rawGrant
+				ttl := client.AccessTTL
+				if slices.Contains(strings.Fields(code.Scope), "offline_access") {
+					ttl = max(ttl, client.RefreshTTL)
+				}
+				grantExpiry = now.Add(time.Duration(ttl) * time.Second)
+				if source.ExpiresAt.Before(grantExpiry) {
+					grantExpiry = source.ExpiresAt
+				}
+				grant := &OIDCGrant{
+					GrantRef:        grantRef,
+					SessionID:       source.ID,
+					ClientID:        client.ClientID,
+					ServiceOwner:    client.ServiceOwner,
+					UserID:          code.UserID,
+					IdentityVersion: code.IdentityVersion,
+					Scope:           code.Scope,
+					ExpiresAt:       grantExpiry,
+					CreatedAt:       now,
+				}
+				if err := uc.OIDCCodes.CreateOIDCGrant(ctx, tx, grant); err != nil {
+					return ErrDependency
+				}
+			}
+			response, err = uc.issueTokens(ctx, tx, client, code.UserID, code.IdentityVersion, code.Scope, code.Nonce, code.AuthTime, grantRef, grantExpiry, sid)
 			return err
 		case "refresh_token":
 			if req.RefreshToken == "" {
@@ -615,13 +706,28 @@ func (uc *OIDCUsecase) Token(ctx context.Context, req OIDCTokenRequest) (map[str
 			refresh, err := uc.OIDCCodes.ConsumeOIDCRefreshToken(ctx, tx, HashToken(req.RefreshToken), client.ClientID, now)
 			if err != nil {
 				if refresh != nil && errors.Is(err, ErrOIDCInvalidGrant) {
+					grant, err := uc.OIDCCodes.RevokeOIDCGrantByRef(ctx, tx, refresh.FamilyID, client.ClientID, refresh.UserID, now)
+					if err != nil {
+						return ErrDependency
+					}
+					if grant != nil {
+						if err := uc.audit(ctx, tx, ActorContext{}, "oidc.refresh.reuse", itoa(refresh.UserID), "{}", "{}", "{}", "refresh token reuse", "success"); err != nil {
+							return err
+						}
+						if err := uc.emitRevocation(ctx, tx, refresh.UserID, client.ClientID, grant.ServiceOwner, EventOIDCGrantRevoked, []string{refresh.FamilyID}, "refresh_reuse"); err != nil {
+							return err
+						}
+					}
 					committedError = oidcErr("invalid_grant", "refresh token reuse detected", 400)
-					return nil // Persist the repository's revocation of the entire token family.
+					return nil // Persist the repository's revocation of the entire token family and grant.
 				}
 				if !errors.Is(err, ErrOIDCInvalidGrant) {
 					return ErrDependency
 				}
 				return oidcErr("invalid_grant", "refresh token is invalid, used or expired", 400)
+			}
+			if refresh.UserID != userID {
+				return oidcErr("invalid_grant", "invalid refresh source", 400)
 			}
 			scope := refresh.Scope
 			if req.Scope != "" {
@@ -631,23 +737,43 @@ func (uc *OIDCUsecase) Token(ctx context.Context, req OIDCTokenRequest) (map[str
 				}
 				scope = strings.Join(scopes, " ")
 			}
-			response, err = uc.issueTokens(ctx, tx, client, refresh.UserID, refresh.IdentityVersion, scope, "", refresh.AuthTime, refresh.FamilyID, refresh.ExpiresAt)
+			sid := ""
+			maxExpiry := refresh.ExpiresAt
+			if client.SessionBound || strings.HasPrefix(refresh.FamilyID, boundGrantPrefix) || sourceID != "" {
+				grant, err := uc.OIDCCodes.GetOIDCGrant(ctx, tx, refresh.FamilyID)
+				if err != nil && !errors.Is(err, ErrResourceNotFound) {
+					return ErrDependency
+				}
+				if err != nil || !grant.validFor(client, userID, refresh.IdentityVersion, now) ||
+					!validBoundSession(source, grant.SessionID, userID, refresh.IdentityVersion, now) ||
+					!oidcScopesAllowed(strings.Fields(refresh.Scope), strings.Fields(grant.Scope)) {
+					return oidcErr("invalid_grant", "grant is no longer valid", 400)
+				}
+				sid = source.OIDCSID
+				if grant.ExpiresAt.Before(maxExpiry) {
+					maxExpiry = grant.ExpiresAt
+				}
+				if source.ExpiresAt.Before(maxExpiry) {
+					maxExpiry = source.ExpiresAt
+				}
+			}
+			response, err = uc.issueTokens(ctx, tx, client, refresh.UserID, refresh.IdentityVersion, scope, "", refresh.AuthTime, refresh.FamilyID, maxExpiry, sid)
 			return err
 		default:
 			return oidcErr("unsupported_grant_type", "only authorization_code and refresh_token are supported", 400)
 		}
 	})
-	if err == nil && committedError != nil {
-		err = committedError
+	if err != nil {
+		return nil, err
 	}
-	return response, err
+	return response, committedError
 }
 
 func (uc *OIDCUsecase) authenticateClient(ctx context.Context, tx Tx, clientID, secret string) (*OIDCClient, error) {
 	if clientID == "" {
 		return nil, oidcErr("invalid_client", "client_id is required", 401)
 	}
-	client, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, clientID)
+	client, err := uc.OIDCClients.LockOIDCClient(ctx, tx, clientID)
 	if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
 		return nil, ErrDependency
 	}
@@ -686,7 +812,7 @@ func oidcScopesAllowed(scopes, registered []string) bool {
 	return true
 }
 
-func (uc *OIDCUsecase) authenticationRestrictions(ctx context.Context, tx Tx, user *User) error {
+func (uc *Services) authenticationRestrictions(ctx context.Context, tx Tx, user *User) error {
 	credential, err := uc.Credentials.Get(ctx, tx, user.ID)
 	if err != nil && !errors.Is(err, ErrResourceNotFound) {
 		return ErrDependency
@@ -708,19 +834,89 @@ func (uc *OIDCUsecase) authenticationRestrictions(ctx context.Context, tx Tx, us
 	return uc.requireAdminMFAInTx(ctx, tx, ActorContext{User: user})
 }
 
-func (uc *OIDCUsecase) issueTokens(ctx context.Context, tx Tx, client *OIDCClient, userID int64, identityVersion uint64, scope, nonce string, authTime time.Time, familyID string, refreshExpiry time.Time) (map[string]any, error) {
-	user, err := uc.Users.Get(ctx, tx, userID)
+// Legacy family IDs are UUIDs. A bound family must stay bound even if
+// its grant is missing and the client policy was subsequently disabled.
+const boundGrantPrefix = "gr_"
+
+func validBoundSession(sess *Session, id string, userID int64, version uint64, now time.Time) bool {
+	return sess != nil && sess.ID == id && sess.OIDCSID != "" && sess.UserID == userID &&
+		sess.ApplicationCode == ApplicationCode && sess.IdentityVersion == version && sess.Valid(now)
+}
+
+func (g *OIDCGrant) validFor(client *OIDCClient, userID int64, version uint64, now time.Time) bool {
+	return g != nil && g.ClientID == client.ClientID && g.ServiceOwner == client.ServiceOwner && g.UserID == userID && g.IdentityVersion == version &&
+		g.RevokedAt == nil && now.Before(g.ExpiresAt)
+}
+
+func (s *Services) lockOIDCActor(ctx context.Context, tx Tx, actor ActorContext) (*Session, error) {
+	if actor.User == nil || actor.Session == nil {
+		return nil, ErrSessionRevoked
+	}
+	if err := s.Users.LockUser(ctx, tx, actor.User.ID); err != nil {
+		return nil, ErrDependency
+	}
+	user, err := s.oidcUser(ctx, tx, actor.User.ID, actor.User.IdentityVersion)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, ErrSessionRevoked
+	}
+	sess, err := s.Sessions.GetByIDForUpdate(ctx, tx, actor.Session.ID)
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return nil, ErrDependency
+	}
+	if err != nil || !sess.Valid(s.Clock.Now()) || sess.ApplicationCode != ApplicationCode ||
+		sess.UserID != user.ID || sess.IdentityVersion != user.IdentityVersion {
+		return nil, ErrSessionRevoked
+	}
+	return sess, nil
+}
+
+// Missing or restricted subjects are inactive. Storage failures are errors.
+func (s *Services) oidcUser(ctx context.Context, tx Tx, userID int64, version uint64) (*User, error) {
+	user, err := s.Users.Get(ctx, tx, userID)
 	if err != nil && !errors.Is(err, ErrUserNotFound) {
 		return nil, ErrDependency
 	}
-	if err != nil || user.Status != UserStatusEnabled || identityVersion == 0 || user.IdentityVersion != identityVersion {
-		return nil, oidcErr("invalid_grant", "user is unavailable", 400)
+	if err != nil || version == 0 || user.Status != UserStatusEnabled || user.IdentityVersion != version {
+		return nil, nil
 	}
-	if err := uc.authenticationRestrictions(ctx, tx, user); err != nil {
+	if err := s.authenticationRestrictions(ctx, tx, user); err != nil {
 		if errors.Is(err, ErrPasswordChange) || errors.Is(err, ErrMFAEnrollmentReq) {
-			return nil, oidcErr("invalid_grant", "account security requirements must be completed", 400)
+			return nil, nil
 		}
 		return nil, err
+	}
+	return user, nil
+}
+
+func (s *Services) validOIDCGrant(ctx context.Context, tx Tx, client *OIDCClient, user *User, sid, ref string) (bool, error) {
+	if sid == "" || ref == "" {
+		return false, nil
+	}
+	grant, err := s.OIDCCodes.GetOIDCGrant(ctx, tx, ref)
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return false, ErrDependency
+	}
+	now := s.Clock.Now()
+	if err != nil || !grant.validFor(client, user.ID, user.IdentityVersion, now) {
+		return false, nil
+	}
+	sess, err := s.Sessions.Get(ctx, tx, grant.SessionID)
+	if err != nil && !errors.Is(err, ErrResourceNotFound) {
+		return false, ErrDependency
+	}
+	return err == nil && validBoundSession(sess, grant.SessionID, user.ID, user.IdentityVersion, now) && sess.OIDCSID == sid, nil
+}
+
+func (uc *OIDCUsecase) issueTokens(ctx context.Context, tx Tx, client *OIDCClient, userID int64, identityVersion uint64, scope, nonce string, authTime time.Time, familyID string, refreshExpiry time.Time, sid string) (map[string]any, error) {
+	user, err := uc.oidcUser(ctx, tx, userID, identityVersion)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, oidcErr("invalid_grant", "user is unavailable", 400)
 	}
 	if !oidcScopesAllowed(strings.Fields(scope), client.Scopes) {
 		return nil, oidcErr("invalid_scope", "scope is no longer registered for this client", 400)
@@ -729,11 +925,21 @@ func (uc *OIDCUsecase) issueTokens(ctx context.Context, tx Tx, client *OIDCClien
 	accessTTL := time.Duration(client.AccessTTL) * time.Second
 	refreshTTL := time.Duration(client.RefreshTTL) * time.Second
 	exp := now.Add(accessTTL)
+	if sid != "" && refreshExpiry.Before(exp) {
+		exp = refreshExpiry
+		if exp.Unix() <= now.Unix() {
+			return nil, oidcErr("invalid_grant", "grant has expired", 400)
+		}
+	}
 	accessClaims := map[string]any{
 		"iss": uc.issuer, "sub": itoa(user.ID), "aud": client.ClientID,
 		"exp": exp.Unix(), "iat": now.Unix(), "jti": uc.IDs.NewID(),
 		"scope": scope, "client_id": client.ClientID, "token_type": "access",
 		"identity_version": uitoa(identityVersion),
+	}
+	if sid != "" {
+		accessClaims["sid"] = sid
+		accessClaims["grant_ref"] = familyID
 	}
 	access, err := uc.OIDCSigner.Sign(accessClaims)
 	if err != nil {
@@ -743,6 +949,9 @@ func (uc *OIDCUsecase) issueTokens(ctx context.Context, tx Tx, client *OIDCClien
 	idClaims := map[string]any{
 		"iss": uc.issuer, "sub": itoa(user.ID), "aud": client.ClientID,
 		"exp": exp.Unix(), "iat": now.Unix(), "auth_time": authTime.Unix(),
+	}
+	if sid != "" {
+		idClaims["sid"] = sid
 	}
 	if nonce != "" {
 		idClaims["nonce"] = nonce
@@ -761,7 +970,7 @@ func (uc *OIDCUsecase) issueTokens(ctx context.Context, tx Tx, client *OIDCClien
 	}
 	resp := map[string]any{
 		"access_token": access, "token_type": "Bearer",
-		"expires_in": int(accessTTL.Seconds()), "id_token": idToken, "scope": scope,
+		"expires_in": int(exp.Unix() - now.Unix()), "id_token": idToken, "scope": scope,
 	}
 	if slices.Contains(scopes, "offline_access") {
 		raw, err := newToken(32)
@@ -797,36 +1006,49 @@ func (uc *OIDCUsecase) UserInfo(ctx context.Context, raw string) (map[string]any
 		return nil, oidcErr("invalid_token", "access token is invalid", 401)
 	}
 	clientID, _ := claims["client_id"].(string)
-	client, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, nil, clientID)
-	if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
-		return nil, ErrDependency
-	}
-	if err != nil || client.Status != "active" || claims["aud"] != clientID {
-		return nil, oidcErr("invalid_token", "access token client is unavailable", 401)
-	}
 	sub, _ := claims["sub"].(string)
 	userID, err := ParseID(sub, "sub")
-	if err != nil {
+	rawVersion, _ := claims["identity_version"].(string)
+	version, verErr := ParseRevision(rawVersion, "identity_version")
+	if err != nil || verErr != nil || itoa(userID) != sub || uitoa(version) != rawVersion || claims["aud"] != clientID {
 		return nil, oidcErr("invalid_token", "access token subject is invalid", 401)
 	}
-	user, err := uc.Users.Get(ctx, nil, userID)
-	if err != nil && !errors.Is(err, ErrUserNotFound) {
-		return nil, ErrDependency
-	}
-	if err != nil || user.Status != UserStatusEnabled || claims["identity_version"] != uitoa(user.IdentityVersion) {
-		return nil, oidcErr("invalid_token", "user is unavailable", 401)
-	}
-	if err := uc.authenticationRestrictions(ctx, nil, user); err != nil {
-		if !errors.Is(err, ErrPasswordChange) && !errors.Is(err, ErrMFAEnrollmentReq) {
-			return nil, err
+	var user *User
+	scope, _ := claims["scope"].(string)
+	err = uc.OIDCClients.ReadOIDCSnapshot(ctx, func(ctx context.Context, tx Tx) error {
+		client, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, clientID)
+		if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
+			return ErrDependency
 		}
-		return nil, oidcErr("invalid_token", "account security requirements are not satisfied", 401)
+		if err != nil || client.Status != "active" || !oidcScopesAllowed(strings.Fields(scope), client.Scopes) {
+			return oidcErr("invalid_token", "access token client is unavailable", 401)
+		}
+		user, err = uc.oidcUser(ctx, tx, userID, version)
+		if err != nil {
+			return err
+		}
+		if user == nil {
+			return oidcErr("invalid_token", "user is unavailable", 401)
+		}
+		_, hasSID := claims["sid"]
+		_, hasGrant := claims["grant_ref"]
+		if client.SessionBound || hasSID || hasGrant {
+			sid, _ := claims["sid"].(string)
+			ref, _ := claims["grant_ref"].(string)
+			valid, err := uc.validOIDCGrant(ctx, tx, client, user, sid, ref)
+			if err != nil {
+				return err
+			}
+			if !valid {
+				return oidcErr("invalid_token", "grant is no longer valid", 401)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]any{"sub": sub}
-	scope, _ := claims["scope"].(string)
-	if !oidcScopesAllowed(strings.Fields(scope), client.Scopes) {
-		return nil, oidcErr("invalid_token", "access token scope is no longer available", 401)
-	}
 	if slices.Contains(strings.Fields(scope), "profile") {
 		out["name"] = user.DisplayName
 		out["preferred_username"] = user.Username

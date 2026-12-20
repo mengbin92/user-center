@@ -1040,8 +1040,10 @@ type SecurityStatus struct {
 	StepUpExpiresAt        string                 `protobuf:"bytes,5,opt,name=step_up_expires_at,json=stepUpExpiresAt,proto3" json:"step_up_expires_at,omitempty"`
 	MfaRequired            bool                   `protobuf:"varint,6,opt,name=mfa_required,json=mfaRequired,proto3" json:"mfa_required,omitempty"`
 	PasswordChangeRequired bool                   `protobuf:"varint,7,opt,name=password_change_required,json=passwordChangeRequired,proto3" json:"password_change_required,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// True when a TOTP authenticator is enrolled, independently of Passkeys.
+	TotpEnabled   bool `protobuf:"varint,8,opt,name=totp_enabled,json=totpEnabled,proto3" json:"totp_enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SecurityStatus) Reset() {
@@ -1119,6 +1121,13 @@ func (x *SecurityStatus) GetMfaRequired() bool {
 func (x *SecurityStatus) GetPasswordChangeRequired() bool {
 	if x != nil {
 		return x.PasswordChangeRequired
+	}
+	return false
+}
+
+func (x *SecurityStatus) GetTotpEnabled() bool {
+	if x != nil {
+		return x.TotpEnabled
 	}
 	return false
 }
@@ -2882,7 +2891,7 @@ const file_api_usercenter_v1_me_proto_rawDesc = "" +
 	"\x1dListExternalIdentitiesRequest\"/\n" +
 	"\x1dDeleteExternalIdentityRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x14\n" +
-	"\x12GetSecurityRequest\"\xce\x02\n" +
+	"\x12GetSecurityRequest\"\xf1\x02\n" +
 	"\x0eSecurityStatus\x12\x1f\n" +
 	"\vmfa_enabled\x18\x01 \x01(\bR\n" +
 	"mfaEnabled\x12-\n" +
@@ -2891,7 +2900,8 @@ const file_api_usercenter_v1_me_proto_rawDesc = "" +
 	"\x10step_up_verified\x18\x04 \x01(\bR\x0estepUpVerified\x12+\n" +
 	"\x12step_up_expires_at\x18\x05 \x01(\tR\x0fstepUpExpiresAt\x12!\n" +
 	"\fmfa_required\x18\x06 \x01(\bR\vmfaRequired\x128\n" +
-	"\x18password_change_required\x18\a \x01(\bR\x16passwordChangeRequired\"<\n" +
+	"\x18password_change_required\x18\a \x01(\bR\x16passwordChangeRequired\x12!\n" +
+	"\ftotp_enabled\x18\b \x01(\bR\vtotpEnabled\"<\n" +
 	"\x0fSetupMFARequest\x12)\n" +
 	"\x10current_password\x18\x01 \x01(\tR\x0fcurrentPassword\"g\n" +
 	"\rSetupMFAReply\x12\x16\n" +

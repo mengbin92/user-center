@@ -235,25 +235,13 @@ func scimPaging(r *http.Request) (int, int, error) {
 	return start, count, nil
 }
 
-func scimPage[T any](items []T, start, count int) []T {
-	offset := start - 1
-	if offset >= len(items) || count == 0 {
-		return nil
-	}
-	end := offset + count
-	if end > len(items) {
-		end = len(items)
-	}
-	return items[offset:end]
-}
-
 var scimFilterClause = regexp.MustCompile(`(?i)^\s*(emails\[type eq "work"\]\.value|[a-z][a-z0-9.]*)\s+eq\s+("(?:[^"\\]|\\.)*"|true|false)(\s+and\s+|\s*$)`)
 
 // scimFilter accepts known attributes and equality conditions joined by "and".
-func scimFilter(raw string, resource string) (func(*biz.SCIMUser) bool, func(*biz.SCIMGroup) bool, error) {
+func scimFilter(raw string, resource string) ([]biz.SCIMPredicate, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return func(*biz.SCIMUser) bool { return true }, func(*biz.SCIMGroup) bool { return true }, nil
+		return nil, nil
 	}
 	allowed := map[string]bool{
 		"username": true, "externalid": true, "id": true, "active": true,
@@ -262,67 +250,28 @@ func scimFilter(raw string, resource string) (func(*biz.SCIMUser) bool, func(*bi
 	if resource == "Group" {
 		allowed = map[string]bool{"displayname": true, "externalid": true, "id": true}
 	}
-	type predicate struct{ attr, value string }
-	var preds []predicate
+	var preds []biz.SCIMPredicate
 	for raw != "" {
 		match := scimFilterClause.FindStringSubmatch(raw)
 		if match == nil {
-			return nil, nil, biz.Validation("不支持的 filter 语法")
+			return nil, biz.Validation("不支持的 filter 语法")
 		}
 		attr, value := strings.ToLower(match[1]), match[2]
 		if !allowed[attr] {
-			return nil, nil, biz.Validation("不支持的 filter 属性: " + attr)
+			return nil, biz.Validation("不支持的 filter 属性: " + attr)
 		}
 		if attr == "active" {
 			value = strings.ToLower(value)
 			if value != "true" && value != "false" {
-				return nil, nil, biz.Validation("active 的 filter 值必须是布尔值")
+				return nil, biz.Validation("active 的 filter 值必须是布尔值")
 			}
 		} else if value[0] != '"' || jsonx.Unmarshal([]byte(value), &value) != nil {
-			return nil, nil, biz.Validation("filter 值必须是合法 JSON 字符串")
+			return nil, biz.Validation("filter 值必须是合法 JSON 字符串")
 		}
-		preds = append(preds, predicate{attr, value})
+		preds = append(preds, biz.SCIMPredicate{Attribute: attr, Value: value})
 		raw = raw[len(match[0]):]
 	}
-	userMatch := func(u *biz.SCIMUser) bool {
-		for _, p := range preds {
-			var got string
-			switch p.attr {
-			case "username":
-				got = u.UserName
-			case "externalid":
-				got = u.ExternalID
-			case "id":
-				got = strconv.FormatInt(u.ID, 10)
-			case "active":
-				got = strconv.FormatBool(u.Active)
-			case "emails.value", `emails[type eq "work"].value`:
-				got = u.Email
-			}
-			if !strings.EqualFold(got, p.value) {
-				return false
-			}
-		}
-		return true
-	}
-	groupMatch := func(g *biz.SCIMGroup) bool {
-		for _, p := range preds {
-			var got string
-			switch p.attr {
-			case "displayname":
-				got = g.DisplayName
-			case "externalid":
-				got = g.ExternalID
-			case "id":
-				got = strconv.FormatInt(g.ID, 10)
-			}
-			if !strings.EqualFold(got, p.value) {
-				return false
-			}
-		}
-		return true
-	}
-	return userMatch, groupMatch, nil
+	return preds, nil
 }
 
 type scimInput struct {

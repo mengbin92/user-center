@@ -108,6 +108,7 @@ export function TableEmpty({
 }
 
 export function Pagination({
+  pageCount,
   total,
   pageIndex,
   hasNext,
@@ -116,6 +117,7 @@ export function Pagination({
   onRefresh,
   loading,
 }: {
+  pageCount?: number
   total?: string | number
   pageIndex: number
   hasNext: boolean
@@ -127,7 +129,8 @@ export function Pagination({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-3 py-2">
       <div className="text-[11px] text-slate-500">
-        共 <span className="font-medium tabular-nums text-slate-700">{formatNumber(total)}</span> 条
+        {pageCount === undefined ? '共' : '本页'}{' '}
+        <span className="font-medium tabular-nums text-slate-700">{formatNumber(pageCount ?? total)}</span> 条
         {pageIndex > 1 ? ` · 第 ${pageIndex} 页` : null}
         {loading ? ' · 更新中…' : null}
       </div>

@@ -2606,6 +2606,7 @@ export interface components {
             callback_url?: string;
             expires_at?: string;
             reason?: string;
+            oidc_client_ids?: string[];
         };
         "api.usercenter.v1.CreateMenuItemRequest": {
             parent_id?: string;
@@ -2633,6 +2634,7 @@ export interface components {
             reason?: string;
             expected_policy_revision?: string;
             post_logout_redirect_uris?: string[];
+            session_bound?: boolean;
         };
         "api.usercenter.v1.CreateOrgAssignmentRequest": {
             id?: string;
@@ -2943,6 +2945,7 @@ export interface components {
         "api.usercenter.v1.ExportJob": {
             id?: string;
             kind?: string;
+            /** @description A retired artifact keeps its job with status expired. */
             status?: string;
             requested_fields?: string;
             artifact_name?: string;
@@ -3005,6 +3008,8 @@ export interface components {
             status?: string;
             allowed_methods?: string[];
             event_subscriptions?: string[];
+            /** @description Only explicitly listed OIDC clients under this service_owner are allowed. */
+            oidc_client_ids?: string[];
             callback_url?: string;
             /** Format: int32 */
             credential_version?: number;
@@ -3080,6 +3085,8 @@ export interface components {
             post_logout_redirect_uris?: string[];
             public?: boolean;
             require_pkce?: boolean;
+            /** @description Require the originating portal session for new and existing credentials. */
+            session_bound?: boolean;
             /** Format: int32 */
             access_token_ttl_seconds?: number;
             /** Format: int32 */
@@ -3335,12 +3342,16 @@ export interface components {
             role_id?: string;
             boundary?: components["schemas"]["api.usercenter.v1.Scope"];
             expires_at?: string;
+            /** @description Defaults to now, matching assignment creation. */
+            starts_at?: string;
         };
         "api.usercenter.v1.PreviewBatchAssignRequest": {
             user_ids?: string[];
             role_id?: string;
             boundary?: components["schemas"]["api.usercenter.v1.Scope"];
             expires_at?: string;
+            /** @description Defaults to now, matching assignment creation. */
+            starts_at?: string;
         };
         "api.usercenter.v1.PreviewReply": {
             warnings?: string[];
@@ -3425,6 +3436,8 @@ export interface components {
             event_id?: string;
             subscriber_id?: string;
             reason?: string;
+            /** @description Decimal attempts value observed on the retrying delivery. */
+            expected_revision?: string;
         };
         "api.usercenter.v1.RevokeAssignmentRequest": {
             id?: string;
@@ -3574,6 +3587,8 @@ export interface components {
             step_up_expires_at?: string;
             mfa_required?: boolean;
             password_change_required?: boolean;
+            /** @description True when a TOTP authenticator is enrolled, independently of Passkeys. */
+            totp_enabled?: boolean;
         };
         "api.usercenter.v1.SessionInfo": {
             id?: string;
@@ -3735,6 +3750,8 @@ export interface components {
             callback_url?: string;
             expected_revision?: string;
             reason?: string;
+            /** @description Replaces the complete scope. An empty list revokes all OIDC access. */
+            oidc_client_ids?: string[];
         };
         "api.usercenter.v1.UpdateMeRequest": {
             display_name?: string;
@@ -3769,6 +3786,8 @@ export interface components {
             reason?: string;
             expected_policy_revision?: string;
             post_logout_redirect_uris?: string[];
+            /** @description Omission preserves the current policy. False explicitly disables it. */
+            session_bound?: boolean;
         };
         "api.usercenter.v1.UpdateOrgConstraintRequest": {
             id?: string;
@@ -3880,6 +3899,8 @@ export interface components {
             archived_at?: string;
             mfa_enabled?: boolean;
             roles?: components["schemas"]["api.usercenter.v1.RoleRef"][];
+            /** @description CreateUser only. sent, failed or not_requested. Sent means accepted by the delivery channel. */
+            activation_status?: string;
         };
         "api.usercenter.v1.UsersReply": {
             items?: components["schemas"]["api.usercenter.v1.User"][];

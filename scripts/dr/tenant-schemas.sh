@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
-# List and back up every per-organization tenant schema.
-#
-# The platform backup alone is incomplete once tenant isolation is enabled: an
-# organization's members, roles, delegations and audit rows live in
-# usercenter_org_<id>. This script enumerates the registry and dumps each
-# schema, so a restore drill can verify the registry matches the files.
-#
-# Usage:
-#   MYSQL_HOST=... MYSQL_USER=... MYSQL_PWD=... ./scripts/dr/tenant-schemas.sh list
-#   MYSQL_HOST=... MYSQL_USER=... MYSQL_PWD=... ./scripts/dr/tenant-schemas.sh backup /backups
+# Freeze tenant DDL while taking one InnoDB snapshot of the platform and all registered schemas.
+# Only published directories contain a verified manifest.
+umask 077
 set -euo pipefail
 
 MYSQL_HOST="${MYSQL_HOST:-127.0.0.1}"
@@ -17,44 +10,42 @@ MYSQL_USER="${MYSQL_USER:-root}"
 PLATFORM_DB="${PLATFORM_DB:-usercenter}"
 MYSQL_BIN="${MYSQL_BIN:-mysql}"
 DUMP_BIN="${DUMP_BIN:-mysqldump}"
-PREFIX="${TENANT_SCHEMA_PREFIX:-usercenter_org_}"
-
 mysql_cmd() {
   "$MYSQL_BIN" -h"$MYSQL_HOST" -P"$MYSQL_PORT" -u"$MYSQL_USER" --batch --skip-column-names "$@"
 }
 
 schemas() {
-  # Prefer the registry: it is the authoritative list the router uses. Fall
-  # back to SHOW DATABASES so a dangling database is still discovered.
-  local from_registry
-  from_registry="$(mysql_cmd "$PLATFORM_DB" -e \
-    "SELECT schema_name FROM tenant_schemas WHERE status='ready' ORDER BY organization_id" 2>/dev/null || true)"
-  if [[ -n "$from_registry" ]]; then
-    printf '%s\n' "$from_registry"
-  else
-    mysql_cmd -e "SHOW DATABASES LIKE '${PREFIX}%'" | sed 's/`//g'
-  fi
+  mysql_cmd "$PLATFORM_DB" -e "SELECT schema_name FROM tenant_schemas ORDER BY organization_id"
 }
 
 case "${1:-list}" in
-  list)
-    schemas
-    ;;
+  list) schemas ;;
   backup)
     out="${2:?usage: tenant-schemas.sh backup <dir>}"
+    names="$(schemas)"
+    [[ "$PLATFORM_DB" =~ ^[A-Za-z0-9_]+$ ]] || exit 1
+    dbs=("$PLATFORM_DB")
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      [[ "$name" =~ ^[A-Za-z0-9_]+$ && "$name" != "$PLATFORM_DB" ]] || exit 1
+      dbs+=("$name")
+    done <<< "$names"
     mkdir -p "$out"
-    count=0
-    while IFS= read -r schema; do
-      [[ -z "$schema" ]] && continue
-      "$DUMP_BIN" -h"$MYSQL_HOST" -P"$MYSQL_PORT" -u"$MYSQL_USER" \
-        --single-transaction --routines --triggers "$schema" > "$out/$schema.sql"
-      count=$((count + 1))
-      printf 'dumped %s\n' "$schema"
-    done < <(schemas)
-    printf 'tenant schemas backed up: %d\n' "$count"
+    staging="$(mktemp -d "$out/.partial.XXXXXXXX")"
+    printf '%s\n' "${dbs[@]}" > "$staging/databases"
+    "$DUMP_BIN" -h"$MYSQL_HOST" -P"$MYSQL_PORT" -u"$MYSQL_USER" \
+      --single-transaction --routines --triggers --events --set-gtid-purged=OFF \
+      --no-tablespaces --databases "${dbs[@]}" > "$staging/all.sql"
+    test -s "$staging/all.sql"
+    for name in "${dbs[@]}"; do
+      grep -Fqx "USE \`$name\`;" "$staging/all.sql"
+    done
+    verified="$(schemas)"
+    [[ "$verified" == "$names" ]] || exit 1
+    (cd "$staging" && shasum -a 256 all.sql databases > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+    dest="$out/snapshot-${staging##*.}"
+    mv "$staging" "$dest"
+    printf 'verified snapshot: %s (%d databases)\n' "$dest" "${#dbs[@]}"
     ;;
-  *)
-    printf 'usage: %s [list|backup <dir>]\n' "$0" >&2
-    exit 2
-    ;;
+  *) echo 'usage: tenant-schemas.sh [list|backup <dir>]' >&2; exit 2 ;;
 esac

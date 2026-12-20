@@ -119,6 +119,40 @@ func TestProviderDisableAllSentinel(t *testing.T) {
 	require.Contains(t, start.Header().Get("Location"), "oauth_error=oauth_failed")
 }
 
+func TestProviderPolicySurvivesTemporaryCredentialLoss(t *testing.T) {
+	h := newHarness(t)
+	h.svc.OAuth["github"] = mockOAuthProvider{}
+	require.Equal(t, http.StatusOK, h.login("root", "ChangeMe-12345").Code)
+	fixtureStepUp(h)
+	authPath := "/api/v1/admin/settings/auth"
+	revision := disabledRevision(t, h.do(http.MethodGet, authPath, nil, "", false))
+	update := func(providers ...string) *httptest.ResponseRecorder {
+		rec := h.do(http.MethodPatch, authPath, map[string]any{
+			"providers": providers, "update_mask": "providers", "expected_revision": revision, "reason": "update policy",
+		}, "", true)
+		if rec.Code == http.StatusOK {
+			revision = disabledRevision(t, rec)
+		}
+		return rec
+	}
+	enabled := func() []string {
+		rec := h.do(http.MethodGet, "/api/v1/auth/context", nil, "", false)
+		return decode[struct{ Providers []string }](t, rec).Providers
+	}
+	// A default-allow policy does not authorize adding an explicit, unconfigured entry.
+	require.Equal(t, http.StatusBadRequest, update("google").Code)
+	require.Equal(t, http.StatusOK, update("github", "mock").Code)
+	delete(h.svc.OAuth, "github")
+	rec := update("github")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Empty(t, enabled())
+	h.svc.OAuth["github"] = mockOAuthProvider{}
+	require.Equal(t, []string{"github"}, enabled())
+	require.Equal(t, http.StatusOK, update(biz.ProvidersDisabledAll).Code)
+	delete(h.svc.OAuth, "github")
+	require.Equal(t, http.StatusBadRequest, update("github").Code)
+}
+
 func TestConsentStateLengthAndRevokeMissing(t *testing.T) {
 	h := newHarness(t)
 	consentClient(t, h, []string{"openid"})

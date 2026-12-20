@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -26,7 +26,8 @@ import {
 vi.mock('../../lib/api', () => ({
   api: {
     me: { security: vi.fn() },
-    admin: { listOrganizations: vi.fn() },
+    admin: { listOrganizations: vi.fn(), listSCIMTokens: vi.fn(), listDirectorySources: vi.fn() },
+    settings: { organization: vi.fn() },
     orgs: {
       listMine: vi.fn(),
       get: vi.fn(),
@@ -112,6 +113,33 @@ beforeEach(() => {
 })
 
 describe('organization route and permission gating', () => {
+  it('gives a policy reader access to the organization settings page and its menu', async () => {
+    vi.mocked(api.settings.organization).mockResolvedValue({ revision: '3' })
+    renderRoute(authValue([{ operation: 'settings.organization.read', effect: 'allow' }]), '/admin/settings/organization')
+
+    expect(await screen.findByRole('heading', { name: '组织创建配额' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '组织策略' })).toHaveAttribute('href', '/admin/settings/organization')
+    expect(await screen.findByRole('button', { name: '保存策略' })).toBeDisabled()
+  })
+
+  it.each(['owner', 'platform'])('shows provisioning controls for the platform role only (%s)', async (role) => {
+    vi.mocked(api.orgs.get).mockResolvedValue({ id: '7', name: 'Acme', role, status: 'active' })
+    vi.mocked(api.admin.listSCIMTokens).mockResolvedValue({ items: [] })
+    vi.mocked(api.admin.listDirectorySources).mockResolvedValue({ items: [] })
+    renderRoute(authValue([{ operation: 'audit.read', effect: 'allow' }]), '/orgs/7?tab=settings')
+
+    await screen.findByText('基本信息')
+    if (role === 'platform') {
+      expect(await screen.findByText('尚未签发凭据')).toBeInTheDocument()
+      expect(await screen.findByText('尚未配置目录源')).toBeInTheDocument()
+    } else {
+      expect(screen.queryByText('SCIM 2.0 用户供给')).not.toBeInTheDocument()
+      expect(screen.queryByText('企业目录同步')).not.toBeInTheDocument()
+      expect(api.admin.listSCIMTokens).not.toHaveBeenCalled()
+      expect(api.admin.listDirectorySources).not.toHaveBeenCalled()
+    }
+  })
+
   it('blocks /admin/organizations without organization.admin.read', async () => {
     renderAdminOrganizations(
       authValue([
@@ -249,7 +277,7 @@ describe('organization IAM and tenant audit tabs', () => {
           occurred_at: '2026-11-04T10:00:00Z',
         },
       ],
-      total: '1',
+      total: '51',
     })
     renderRoute(authValue([]), '/orgs/7?tab=audits')
 
@@ -257,7 +285,12 @@ describe('organization IAM and tenant audit tabs', () => {
     expect(api.orgs.listAudits).toHaveBeenCalledWith('7', {
       action: undefined,
       page_size: 50,
+      offset: 0,
     })
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    await waitFor(() => expect(api.orgs.listAudits).toHaveBeenLastCalledWith('7', {
+      action: undefined, page_size: 50, offset: 50,
+    }))
     expect(api.orgs.listRoles).not.toHaveBeenCalled()
   })
 })

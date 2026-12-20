@@ -66,7 +66,10 @@ type IAMUsecase struct{ *Services }
 type AuditUsecase struct{ *Services }
 type SettingsUsecase struct{ *Services }
 type IntegrationUsecase struct{ *Services }
-type IntegrationAdminUsecase struct{ *Services }
+type IntegrationAdminUsecase struct {
+	*Services
+	sender WebhookSender
+}
 type OrganizationUsecase struct{ *Services }
 type OrgIAMUsecase struct{ *Services }
 type WebAuthnUsecase struct{ *Services }
@@ -79,8 +82,8 @@ func NewIAMUsecase(s *Services) *IAMUsecase                 { return &IAMUsecase
 func NewAuditUsecase(s *Services) *AuditUsecase             { return &AuditUsecase{Services: s} }
 func NewSettingsUsecase(s *Services) *SettingsUsecase       { return &SettingsUsecase{Services: s} }
 func NewIntegrationUsecase(s *Services) *IntegrationUsecase { return &IntegrationUsecase{Services: s} }
-func NewIntegrationAdminUsecase(s *Services) *IntegrationAdminUsecase {
-	return &IntegrationAdminUsecase{Services: s}
+func NewIntegrationAdminUsecase(s *Services, sender WebhookSender) *IntegrationAdminUsecase {
+	return &IntegrationAdminUsecase{Services: s, sender: sender}
 }
 
 func NewOrganizationUsecase(s *Services) *OrganizationUsecase {
@@ -131,16 +134,14 @@ func NewServices(
 		IntegrationClients: integrationClients, OIDCClients: oidcClients,
 		OIDCCodes: oidcCodes, OIDCConsents: oidcConsents, OIDCSigner: oidcSigner,
 		WebAuthn: webAuthn, Organizations: organizations,
-		OrgIAM: orgIAM, Tx: tx,
+		OrgIAM: orgIAM, Tx: sessionTxManager{TxManager: tx, stepUp: stepUp},
 		Clock: clock, IDs: ids, Secrets: secrets, OAuth: oauth,
 		SessionTTL: 12 * time.Hour, IdleTimeout: time.Hour, StepUpTTL: 5 * time.Minute,
 		ChallengeTTL: 10 * time.Minute, ResetTTL: 30 * time.Minute,
 		ActivationTTL: 24 * time.Hour, MaxLoginAttempts: 10, OrgInvitationTTL: 72 * time.Hour,
 		ArtifactDir: "artifacts", PublicBaseURL: "http://localhost:5173",
 	}
-	// Optional capability: a storage layer that can create per-organization
-	// schemas advertises it here, so organization creation can provision one
-	// before writing tenant rows.
+	// Maintenance prepares MySQL schemas before the service activates them.
 	if provisioner, ok := tx.(TenantProvisioner); ok {
 		s.TenantSchemas = provisioner
 	}

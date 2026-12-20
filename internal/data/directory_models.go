@@ -3,6 +3,8 @@ package data
 import "time"
 
 type directorySourcePO struct {
+	LeaseID        string
+	LeaseUntil     *time.Time
 	ID             int64      `gorm:"column:id;primaryKey;autoIncrement"`
 	OrganizationID int64      `gorm:"column:organization_id;not null;uniqueIndex:uk_directory_source_name,priority:1"`
 	Kind           string     `gorm:"column:kind;size:32;not null"`

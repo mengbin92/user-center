@@ -106,7 +106,9 @@ func (s *AdminUserService) CreateUser(ctx context.Context, req *usercv1.CreateUs
 	if err != nil {
 		return nil, err
 	}
-	return userProto(u), nil
+	out := userProto(u)
+	out.ActivationStatus = u.ActivationStatus
+	return out, nil
 }
 
 func (s *AdminUserService) GetUser(ctx context.Context, req *usercv1.GetUserRequest) (*usercv1.User, error) {

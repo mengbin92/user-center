@@ -18,13 +18,12 @@ RUN CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
  && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/admin-rescue ./cmd/admin-rescue \
  && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/import-legacy ./cmd/import-legacy
 
+RUN for tool in tenant-migrate tenant-schema retention; do go build -trimpath -o /out/$tool ./cmd/$tool || exit 1; done
+
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata && addgroup -S app && adduser -S -G app app
 WORKDIR /app
-COPY --from=build /out/user-center /app/user-center
-COPY --from=build /out/migrate /app/migrate
-COPY --from=build /out/admin-rescue /app/admin-rescue
-COPY --from=build /out/import-legacy /app/import-legacy
+COPY --from=build /out/ /app/
 COPY configs /app/configs
 COPY migrations /app/migrations
 COPY --from=web /src/web/dist /app/web/dist

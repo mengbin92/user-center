@@ -103,3 +103,7 @@ func (r *webAuthnRepo) Delete(ctx context.Context, tx biz.Tx, userID, id int64) 
 	}
 	return nil
 }
+
+func (r *webAuthnRepo) DeleteAllForUser(ctx context.Context, tx biz.Tx, userID int64) error {
+	return r.d.dbOr(tx).WithContext(ctx).Where("user_id = ?", userID).Delete(&webauthnCredentialPO{}).Error
+}

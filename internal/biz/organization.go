@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/mengbin92/user-center/domain/authorization"
 	"github.com/mengbin92/user-center/pkg/jsonx"
@@ -119,19 +118,24 @@ func (uc *OrganizationUsecase) Create(ctx context.Context, actor ActorContext, i
 	if err := validateOrgInput(in); err != nil {
 		return nil, err
 	}
-	if _, err := uc.Organizations.GetOrganizationByCode(ctx, nil, in.Code); err == nil {
+	isolated := uc.TenantSchemas != nil && uc.TenantSchemas.IsolationEnabled()
+	if existing, err := uc.Organizations.GetOrganizationByCode(ctx, nil, in.Code); err == nil {
+		if isolated && existing.Status == OrgStatusProvisioning && existing.CreatedBy == actor.User.ID {
+			return uc.bootstrapTenant(ctx, actor, existing)
+		}
 		return nil, ConflictCode("ORGANIZATION_CODE_EXISTS", "组织 code 已存在")
 	} else if !errors.Is(err, ErrResourceNotFound) {
 		return nil, ErrDependency
 	}
-	now := uc.Clock.Now().UTC()
 	// With physical isolation the tenant schema must exist before any tenant
 	// row is written, and DDL cannot run inside the transaction. Creation
 	// therefore reserves the platform row, prepares the schema, then bootstraps
 	// the tenant in a second transaction.
-	if uc.TenantSchemas != nil && uc.TenantSchemas.IsolationEnabled() {
-		return uc.createIsolated(ctx, actor, in, now)
+	reservation := &Organization{Code: in.Code, Name: in.Name, CreatedBy: actor.User.ID}
+	if isolated {
+		reservation.Status = OrgStatusProvisioning
 	}
+	now := uc.Clock.Now().UTC()
 	var created *Organization
 	var quotaDenial map[string]any
 	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
@@ -139,7 +143,7 @@ func (uc *OrganizationUsecase) Create(ctx context.Context, actor ActorContext, i
 			quotaDenial = details
 			return err
 		}
-		org, err := uc.Organizations.CreateOrganization(ctx, tx, &Organization{Code: in.Code, Name: in.Name, CreatedBy: actor.User.ID})
+		org, err := uc.Organizations.CreateOrganization(ctx, tx, reservation)
 		if err != nil {
 			// The uniqueness pre-check is outside the transaction; a concurrent
 			// create can still hit the unique index.
@@ -149,6 +153,9 @@ func (uc *OrganizationUsecase) Create(ctx context.Context, actor ActorContext, i
 			return err
 		}
 		created = org
+		if isolated {
+			return nil
+		}
 		if _, err := uc.Organizations.AddMember(ctx, tx, &OrganizationMember{
 			OrganizationID: org.ID, UserID: actor.User.ID, Role: OrgRoleOwner, InvitedBy: actor.User.ID,
 		}); err != nil {
@@ -177,95 +184,58 @@ func (uc *OrganizationUsecase) Create(ctx context.Context, actor ActorContext, i
 		}
 		return nil, err
 	}
+	if isolated {
+		return uc.bootstrapTenant(ctx, actor, created)
+	}
 	created.Role = OrgRoleOwner
 	created.MemberCount = 1
 	return created, nil
 }
 
-// createIsolated implements the three-phase create used when tenant data lives
-// in its own schema. A failure after phase 1 leaves the row in
-// OrgStatusProvisioning, which orgAccess hides; retrying the same code resumes
-// provisioning instead of failing on the unique constraint.
-func (uc *OrganizationUsecase) createIsolated(ctx context.Context, actor ActorContext, in OrganizationInput, now time.Time) (*Organization, error) {
-	if existing, err := uc.Organizations.GetOrganizationByCode(ctx, nil, in.Code); err == nil {
-		if existing.Status != OrgStatusProvisioning {
-			return nil, ConflictCode("ORGANIZATION_CODE_EXISTS", "组织 code 已存在")
-		}
-		return uc.bootstrapTenant(ctx, actor, existing)
-	} else if !errors.Is(err, ErrResourceNotFound) {
-		return nil, ErrDependency
-	}
-	var created *Organization
-	var quotaDenial map[string]any
-	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		if details, err := uc.organizationQuotaGuard(ctx, tx, actor); err != nil {
-			quotaDenial = details
-			return err
-		}
-		org, err := uc.Organizations.CreateOrganization(ctx, tx, &Organization{
-			Code: in.Code, Name: in.Name, CreatedBy: actor.User.ID, Status: OrgStatusProvisioning,
-		})
-		if err != nil {
-			if isUniqueViolation(err) {
-				return ConflictCode("ORGANIZATION_CODE_EXISTS", "组织 code 已存在")
-			}
-			return err
-		}
-		created = org
-		return nil
-	})
-	if err != nil {
-		if quotaDenial != nil {
-			_ = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-				return uc.audit(ctx, tx, actor, "organization.create.denied", "quota", "{}", "{}",
-					string(mustJSON(quotaDenial)), "organization quota exceeded", "denied")
-			})
-		}
-		return nil, err
-	}
-	return uc.bootstrapTenant(ctx, actor, created)
-}
-
-// bootstrapTenant prepares the schema and then writes every tenant row in one
+// bootstrapTenant checks schema readiness and then writes every tenant row in one
 // transaction. It is idempotent: a provisioning row can be retried.
 func (uc *OrganizationUsecase) bootstrapTenant(ctx context.Context, actor ActorContext, org *Organization) (*Organization, error) {
-	if _, err := uc.TenantSchemas.EnsureTenantSchema(ctx, org.ID); err != nil {
-		return nil, fmt.Errorf("prepare tenant schema %d: %w", org.ID, err)
+	if err := uc.TenantSchemas.RequireTenantSchema(ctx, org.ID); err != nil {
+		return nil, err
 	}
 	tenantCtx := tenant.With(ctx, org.ID)
 	var created *Organization
 	err := uc.Tx.InTx(tenantCtx, func(ctx context.Context, tx Tx) error {
-		member, err := uc.Organizations.GetMember(ctx, tx, org.ID, actor.User.ID)
-		if err != nil || member.Status != OrgMemberActive {
-			if _, err := uc.Organizations.AddMember(ctx, tx, &OrganizationMember{
-				OrganizationID: org.ID, UserID: actor.User.ID, Role: OrgRoleOwner, InvitedBy: actor.User.ID,
-			}); err != nil {
-				return fmt.Errorf("add owner: %w", err)
-			}
-		}
-		// The built-in roles must exist before the membership role is synced.
-		if err := provisionOrgIAM(ctx, uc.Services, tx, org.ID); err != nil {
-			return fmt.Errorf("provision iam: %w", err)
-		}
-		if member, err := uc.Organizations.GetMember(ctx, tx, org.ID, actor.User.ID); err == nil && member.Role == OrgRoleOwner {
-			if err := syncOrgMembershipRole(ctx, uc.Services, tx, org.ID, actor.User.ID, OrgRoleOwner, actor.User.ID); err != nil {
-				return fmt.Errorf("sync membership role: %w", err)
-			}
-		}
-		if err := uc.auditIn(ctx, tx, actor, org.ID, "organization.create", itoa(org.ID), "self-service organization creation"); err != nil {
-			return fmt.Errorf("audit: %w", err)
-		}
-		payload, _ := jsonx.Marshal(map[string]any{"organization_id": org.ID, "code": org.Code})
-		if err := uc.emit(ctx, tx, "organization", org.ID, org.Revision, "organization.created", string(payload)); err != nil {
-			return fmt.Errorf("emit: %w", err)
-		}
+		// Claim this revision before writing tenant rows so concurrent retries serialize.
 		org.Status = OrgStatusActive
 		row, err := uc.Organizations.UpdateOrganization(ctx, tx, org, org.Revision)
 		if err != nil {
 			return fmt.Errorf("activate: %w", err)
 		}
 		created = row
-		return nil
+		member, err := uc.Organizations.GetMember(ctx, tx, org.ID, actor.User.ID)
+		switch {
+		case errors.Is(err, ErrResourceNotFound):
+			if _, err := uc.Organizations.AddMember(ctx, tx, &OrganizationMember{
+				OrganizationID: org.ID, UserID: actor.User.ID, Role: OrgRoleOwner, InvitedBy: actor.User.ID,
+			}); err != nil {
+				return fmt.Errorf("add owner: %w", err)
+			}
+		case err != nil:
+			return err
+		case member.Status != OrgMemberActive || member.Role != OrgRoleOwner:
+			return ErrDependency
+		}
+		// The built-in roles must exist before the membership role is synced.
+		if err := provisionOrgIAM(ctx, uc.Services, tx, org.ID); err != nil {
+			return fmt.Errorf("provision iam: %w", err)
+		}
+		if err := syncOrgMembershipRole(ctx, uc.Services, tx, org.ID, actor.User.ID, OrgRoleOwner, actor.User.ID); err != nil {
+			return fmt.Errorf("sync membership role: %w", err)
+		}
+		if err := uc.auditIn(ctx, tx, actor, org.ID, "organization.create", itoa(org.ID), "self-service organization creation"); err != nil {
+			return fmt.Errorf("audit: %w", err)
+		}
+		payload, _ := jsonx.Marshal(map[string]any{"organization_id": org.ID, "code": org.Code, "created_at": org.CreatedAt})
+		if err := uc.emit(ctx, tx, "organization", org.ID, created.Revision, "organization.created", string(payload)); err != nil {
+			return fmt.Errorf("emit: %w", err)
+		}
+		return uc.TenantSchemas.ActivateTenant(ctx, tx, org.ID, true)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bootstrap tenant %d: %w", org.ID, err)
@@ -284,8 +254,10 @@ func (uc *OrganizationUsecase) Get(ctx context.Context, actor ActorContext, orgI
 		return nil, err
 	}
 	org.Role = role
-	count, _ := uc.Organizations.CountActiveMembers(ctx, nil, orgID)
-	org.MemberCount = count
+	org.MemberCount, err = uc.Organizations.CountActiveMembers(ctx, nil, orgID)
+	if err != nil {
+		return nil, ErrDependency
+	}
 	return org, nil
 }
 
@@ -309,7 +281,7 @@ func (uc *OrganizationUsecase) Update(ctx context.Context, actor ActorContext, o
 			return err
 		}
 		updated = row
-		return uc.audit(ctx, tx, actor, "organization.update", itoa(orgID), "{}", "{}", "{}", reason, "success")
+		return uc.auditIn(ctx, tx, actor, orgID, "organization.update", itoa(orgID), reason)
 	})
 	if err != nil {
 		return nil, err
@@ -453,9 +425,7 @@ func (uc *OrganizationUsecase) AddMember(ctx context.Context, actor ActorContext
 			if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.add", itoa(orgID), reason); err != nil {
 				return err
 			}
-			return orgEvent(ctx, uc.Services, tx, orgID, restored.Revision, "organization.member.added", map[string]any{
-				"organization_id": orgID, "user_id": user.ID, "role_code": OrgRoleCode(in.Role), "revision": restored.Revision,
-			})
+			return uc.memberAdded(ctx, tx, restored)
 		})
 		if err != nil {
 			return nil, err
@@ -479,9 +449,7 @@ func (uc *OrganizationUsecase) AddMember(ctx context.Context, actor ActorContext
 		if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.add", itoa(orgID), reason); err != nil {
 			return err
 		}
-		return orgEvent(ctx, uc.Services, tx, orgID, created.Revision, "organization.member.added", map[string]any{
-			"organization_id": orgID, "user_id": user.ID, "role_code": OrgRoleCode(in.Role), "revision": created.Revision,
-		})
+		return uc.memberAdded(ctx, tx, created)
 	})
 	if err != nil {
 		return nil, err
@@ -603,9 +571,7 @@ func (uc *OrganizationUsecase) RemoveMember(ctx context.Context, actor ActorCont
 		if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.remove", itoa(orgID), reason); err != nil {
 			return err
 		}
-		return orgEvent(ctx, uc.Services, tx, orgID, expected+1, "organization.member.removed", map[string]any{
-			"organization_id": orgID, "user_id": userID, "revision": expected + 1,
-		})
+		return uc.memberRemoved(ctx, tx, orgID, userID, expected+1)
 	})
 }
 
@@ -629,9 +595,7 @@ func (uc *OrganizationUsecase) Leave(ctx context.Context, actor ActorContext, or
 		if err := uc.auditIn(ctx, tx, actor, orgID, "organization.member.leave", itoa(orgID), "self-service leave"); err != nil {
 			return err
 		}
-		return orgEvent(ctx, uc.Services, tx, orgID, member.Revision+1, "organization.member.removed", map[string]any{
-			"organization_id": orgID, "user_id": actor.User.ID, "revision": member.Revision + 1,
-		})
+		return uc.memberRemoved(ctx, tx, orgID, actor.User.ID, member.Revision+1)
 	})
 }
 
@@ -813,4 +777,15 @@ func (uc *OrganizationUsecase) AdminArchive(ctx context.Context, actor ActorCont
 func (uc *OrganizationUsecase) OrgMemberRoleOf(ctx context.Context, actor ActorContext, orgID int64) (string, error) {
 	_, role, err := uc.orgAccess(ctx, actor, orgID)
 	return role, err
+}
+
+func (s *Services) memberAdded(ctx context.Context, tx Tx, m *OrganizationMember) error {
+	return orgEvent(ctx, s, tx, m.OrganizationID, m.Revision, "organization.member.added", map[string]any{
+		"organization_id": m.OrganizationID, "user_id": m.UserID, "role_code": OrgRoleCode(m.Role), "revision": m.Revision,
+	})
+}
+func (s *Services) memberRemoved(ctx context.Context, tx Tx, orgID, userID int64, rev uint64) error {
+	return orgEvent(ctx, s, tx, orgID, rev, "organization.member.removed", map[string]any{
+		"organization_id": orgID, "user_id": userID, "revision": rev,
+	})
 }

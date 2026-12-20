@@ -82,7 +82,7 @@ func integrationAuth(uc *biz.IntegrationUsecase) grpc.UnaryServerInterceptor {
 		raw = strings.TrimPrefix(raw, "Bearer ")
 		client, err := uc.AuthenticateClient(ctx, raw)
 		if err != nil {
-			return nil, biz.ErrUnauthenticated
+			return nil, publicError(err)
 		}
 		if !uc.AllowedMethod(client, info.FullMethod) {
 			return nil, biz.ErrPermissionDenied

@@ -303,7 +303,7 @@ try {
     await page.locator('#confirm-password').fill(newPassword)
     await page.getByRole('button', { name: '更新密码', exact: true }).click()
     await page.getByText('密码已更新', { exact: true }).first().waitFor()
-    await page.getByRole('button', { name: '启用 MFA', exact: true }).click()
+    await page.getByRole('button', { name: '启用 TOTP', exact: true }).click()
     await page.locator('#setup-password').fill(newPassword)
     const response = page.waitForResponse((res) => res.url().endsWith('/me/mfa:setup') && res.request().method() === 'POST')
     await page.getByRole('button', { name: '生成密钥', exact: true }).click()
@@ -322,7 +322,7 @@ try {
     await caption(page, '03 / 离线保存恢复码', '恢复码仅展示一次，每枚只能使用一次。请保存到安全的离线位置。')
     await screenshot(page, 'recovery-codes')
     await page.getByRole('button', { name: '我已保存', exact: true }).click()
-    assert.equal((await api(context, 'GET', '/api/v1/me/security')).mfa_enabled, true)
+    assert.equal((await api(context, 'GET', '/api/v1/me/security')).totp_enabled, true)
     userState = await context.storageState()
   })
 

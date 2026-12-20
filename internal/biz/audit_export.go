@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/csv"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -31,13 +30,13 @@ func (uc *AuditUsecase) writeAuditExport(ctx context.Context, actor ActorContext
 	if orgID > 0 {
 		filter.OrganizationID = orgID
 	}
-	filter.Limit = 100000
-	events, _, err := uc.Audit.List(ctx, nil, filter)
+	filter.Limit = maxExportRows
+	events, total, err := uc.Audit.List(ctx, nil, filter)
 	if err != nil {
 		return nil, ErrDependency
 	}
-	if err := os.MkdirAll(uc.ArtifactDir, 0o750); err != nil {
-		return nil, ErrDependency
+	if total > maxExportRows {
+		return nil, Validation("导出超过 100000 行，请缩小筛选范围")
 	}
 	job := &ExportJob{
 		Kind: kind, ScopeSnapshot: snapshot, ActorUserID: actor.User.ID, ActorSessionID: actor.Session.ID,
@@ -45,17 +44,16 @@ func (uc *AuditUsecase) writeAuditExport(ctx context.Context, actor ActorContext
 		ExpiresAt: uc.Clock.Now().Add(24 * time.Hour), ArtifactName: uc.IDs.NewID() + ".csv",
 		OrganizationID: orgID,
 	}
-	path := filepath.Join(uc.ArtifactDir, job.ArtifactName)
-	keepArtifact := false
-	defer func() {
-		if !keepArtifact {
-			_ = os.Remove(path)
-		}
-	}()
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	f, err := uc.newExportFile(job.ArtifactName)
 	if err != nil {
 		return nil, ErrDependency
 	}
+	keepArtifact := false
+	defer func() {
+		if !keepArtifact {
+			_ = os.Remove(f.Name())
+		}
+	}()
 	w := csv.NewWriter(f)
 	_ = w.Write(fields)
 	for _, e := range events {
@@ -102,6 +100,9 @@ func (uc *AuditUsecase) writeAuditExport(ctx context.Context, actor ActorContext
 	var saved *ExportJob
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		var err error
+		if err := uc.checkExportCommit(ctx, tx, actor, job, 0); err != nil {
+			return err
+		}
 		saved, err = uc.Exports.Create(ctx, tx, job)
 		if err != nil {
 			return err

@@ -22,6 +22,15 @@ func (h *harness) changePassword(current, next string) *httptest.ResponseRecorde
 		map[string]any{"current_password": current, "new_password": next}, "", true)
 }
 
+func endFixtureSessions(t *testing.T, h *harness, userID int64) {
+	t.Helper()
+	sessions, err := h.svc.Sessions.ListByUser(t.Context(), nil, userID)
+	require.NoError(t, err)
+	for _, sess := range sessions {
+		require.NoError(t, h.auth.Logout(t.Context(), biz.ActorContext{Session: sess}))
+	}
+}
+
 func (h *harness) setAuthSettings(mutate func(*biz.AuthSettings)) {
 	h.t.Helper()
 	ctx := context.Background()
@@ -114,7 +123,7 @@ func TestSessionCapReclaimsLeastRecentlyUsed(t *testing.T) {
 	require.NoError(t, err)
 
 	// Start from a clean slate so only the logins below compete for the cap.
-	require.NoError(t, h.svc.Sessions.RevokeAllForUser(ctx, nil, root.ID, nil))
+	endFixtureSessions(t, h, root.ID)
 	h.setAuthSettings(func(s *biz.AuthSettings) { s.MaxSessionsPerUser = 2 })
 
 	for i := 0; i < 3; i++ {
@@ -185,7 +194,7 @@ func TestSessionCapEvictsLeastRecentlyUsed(t *testing.T) {
 	ctx := context.Background()
 	root, err := h.svc.Users.GetByUsername(ctx, nil, "root")
 	require.NoError(t, err)
-	require.NoError(t, h.svc.Sessions.RevokeAllForUser(ctx, nil, root.ID, nil))
+	endFixtureSessions(t, h, root.ID)
 
 	now := time.Now().UTC()
 	mk := func(id string, lastSeen time.Time) {

@@ -93,6 +93,8 @@ export function SecurityPage() {
 
   const security = securityQuery.data
   const mfaEnabled = security?.mfa_enabled ?? false
+  const totpEnabled = security?.totp_enabled === true
+  const passkeyOnly = mfaEnabled && !totpEnabled
   const passwordAvailable = security?.password_available !== false
   const boundProviders = [...new Set((identitiesQuery.data?.items ?? []).map((identity) => identity.provider).filter((provider): provider is string => Boolean(provider)))].filter((provider) => contextQuery.data?.providers?.includes(provider))
   const passwordChangeRequired =
@@ -151,7 +153,7 @@ export function SecurityPage() {
 
   const confirmMfa = useApiMutation({
     mutationFn: () => api.me.confirmMfa({ code: confirmCode.trim() }),
-    successMessage: '多因素认证已启用',
+    successMessage: 'TOTP 已启用',
     invalidate: [['me', 'security']],
     refreshAuth: true,
     onSuccess: (data) => {
@@ -178,7 +180,7 @@ export function SecurityPage() {
         current_password: passwordAvailable ? disablePassword : '',
         code: disableCode.trim(),
       }),
-    successMessage: '多因素认证已关闭',
+    successMessage: 'TOTP 已关闭',
     invalidate: [['me', 'security']],
     refreshAuth: true,
     onSuccess: () => {
@@ -218,7 +220,7 @@ export function SecurityPage() {
     mutationFn: () =>
       api.me.verifySecurity({
         current_password: passwordAvailable ? stepPassword : '',
-        code: stepCode.trim(),
+        code: totpEnabled ? stepCode.trim() : '',
       }),
     successMessage: '安全验证通过',
     invalidate: [['me', 'security']],
@@ -361,7 +363,7 @@ export function SecurityPage() {
 
       {!passwordAvailable ? (
         <SectionCard title="重新验证绑定身份" description="当前账号使用第三方身份登录。设置密码或启用 MFA 前，请先重新验证已经绑定的身份；证明仅对当前会话短期有效。">
-          {verifiedProvider ? <InlineAlert tone="success" title="第三方身份验证已完成">现在可以继续设置密码或启用 MFA。已启用 MFA 的高风险变更仍需动态码验证。</InlineAlert> : null}
+          {verifiedProvider ? <InlineAlert tone="success" title="第三方身份验证已完成">现在可以继续设置密码或启用 MFA。已绑定第二因素的账号仍需使用动态码、恢复码或 Passkey 完成近期安全验证。</InlineAlert> : null}
           {boundProviders.length ? (
             <ProviderButtons providers={boundProviders} mode="verify" />
           ) : (
@@ -388,10 +390,10 @@ export function SecurityPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <SectionCard
-          title="多因素认证"
-          description="使用 TOTP 动态码保护账号，管理员账号必须启用。"
+          title="动态验证码（TOTP）"
+          description="通过身份验证器生成动态验证码。"
           actions={
-            mfaEnabled ? (
+            totpEnabled ? (
               <Badge tone="success" dot>
                 已启用
               </Badge>
@@ -421,7 +423,7 @@ export function SecurityPage() {
                 </div>
               </div>
 
-              {mfaEnabled ? (
+              {totpEnabled ? (
                 <div className="flex flex-wrap gap-2">
                   <Button
                     size="sm"
@@ -445,7 +447,7 @@ export function SecurityPage() {
                     }}
                     icon={<ShieldOff className="h-3.5 w-3.5" />}
                   >
-                    关闭 MFA
+                    关闭 TOTP
                   </Button>
                 </div>
               ) : (
@@ -459,7 +461,7 @@ export function SecurityPage() {
                   }}
                   icon={<QrCode className="h-3.5 w-3.5" />}
                 >
-                  启用 MFA
+                  启用 TOTP
                 </Button>
               )}
 
@@ -553,7 +555,9 @@ export function SecurityPage() {
               有效期至 {formatDateTime(security.step_up_expires_at)}。
             </InlineAlert>
           ) : null}
-          <form
+          {passkeyOnly ? (
+            <a href="#passkey-verify" className="text-sm font-medium text-indigo-700 underline">使用 Passkey 验证</a>
+          ) : <form
             className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault()
@@ -575,7 +579,7 @@ export function SecurityPage() {
               ) : (
                 <InlineAlert tone="info">请先使用上方已绑定身份完成重新验证，再继续此操作。</InlineAlert>
               )}
-              <Field label="动态验证码 / 恢复码" htmlFor="step-code" required>
+              {totpEnabled && <Field label="动态验证码 / 恢复码" htmlFor="step-code" required>
                 <Input
                   id="step-code"
                   value={stepCode}
@@ -584,24 +588,19 @@ export function SecurityPage() {
                   autoComplete="one-time-code"
                   required
                 />
-              </Field>
+              </Field>}
             </div>
-            {!mfaEnabled ? (
-              <InlineAlert tone="warning">
-                需先启用 MFA 才能完成安全验证。启用后回到此处验证。
-              </InlineAlert>
-            ) : null}
             <Button
               type="submit"
               size="sm"
               variant="secondary"
               loading={verifyStepUp.isPending}
-              disabled={!mfaEnabled}
+              disabled={!security}
               icon={<ShieldCheck className="h-3.5 w-3.5" />}
             >
               验证当前会话
             </Button>
-          </form>
+          </form>}
         </SectionCard>
 
         <SectionCard
@@ -728,7 +727,7 @@ export function SecurityPage() {
           setSetupOpen(false)
           setSetupData(null)
         }}
-        title={setupData ? '扫描二维码并确认' : '启用多因素认证'}
+        title={setupData ? '扫描二维码并确认' : '启用 TOTP'}
         description={
           setupData
             ? '使用身份验证器扫描二维码，然后输入当前 6 位动态码完成绑定。'
@@ -909,8 +908,8 @@ export function SecurityPage() {
       <Dialog
         open={disableOpen}
         onClose={() => setDisableOpen(false)}
-        title="关闭多因素认证"
-        description="关闭后账号安全性会降低。需要验证当前密码与动态码。"
+        title="关闭 TOTP"
+        description="关闭后，此身份验证器和现有恢复码将失效。"
         size="md"
         bodyClassName="space-y-3"
         footer={
@@ -1130,7 +1129,7 @@ export function SecurityPage() {
         loading={deleteIdentity.isPending}
       />
 
-      <PasskeyPanel />
+      <PasskeyPanel passwordAvailable={passwordAvailable} />
 
       {securityQuery.isSuccess && user?.status === 'archived' ? (
         <div className="text-center text-xs text-slate-500">

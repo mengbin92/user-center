@@ -448,6 +448,128 @@ func (x *ValidateSessionReply) GetUser() *User {
 	return nil
 }
 
+// Verified access-token claims. Callers need explicit same-owner client access.
+type ValidateOIDCSessionRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	ClientId        string                 `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	Sub             string                 `protobuf:"bytes,2,opt,name=sub,proto3" json:"sub,omitempty"`
+	IdentityVersion string                 `protobuf:"bytes,3,opt,name=identity_version,json=identityVersion,proto3" json:"identity_version,omitempty"`
+	Sid             string                 `protobuf:"bytes,4,opt,name=sid,proto3" json:"sid,omitempty"`
+	GrantRef        string                 `protobuf:"bytes,5,opt,name=grant_ref,json=grantRef,proto3" json:"grant_ref,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *ValidateOIDCSessionRequest) Reset() {
+	*x = ValidateOIDCSessionRequest{}
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateOIDCSessionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateOIDCSessionRequest) ProtoMessage() {}
+
+func (x *ValidateOIDCSessionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateOIDCSessionRequest.ProtoReflect.Descriptor instead.
+func (*ValidateOIDCSessionRequest) Descriptor() ([]byte, []int) {
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ValidateOIDCSessionRequest) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *ValidateOIDCSessionRequest) GetSub() string {
+	if x != nil {
+		return x.Sub
+	}
+	return ""
+}
+
+func (x *ValidateOIDCSessionRequest) GetIdentityVersion() string {
+	if x != nil {
+		return x.IdentityVersion
+	}
+	return ""
+}
+
+func (x *ValidateOIDCSessionRequest) GetSid() string {
+	if x != nil {
+		return x.Sid
+	}
+	return ""
+}
+
+func (x *ValidateOIDCSessionRequest) GetGrantRef() string {
+	if x != nil {
+		return x.GrantRef
+	}
+	return ""
+}
+
+// Invalid references return false. Unavailable dependencies are RPC errors.
+type ValidateOIDCSessionReply struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Active        bool                   `protobuf:"varint,1,opt,name=active,proto3" json:"active,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateOIDCSessionReply) Reset() {
+	*x = ValidateOIDCSessionReply{}
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateOIDCSessionReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateOIDCSessionReply) ProtoMessage() {}
+
+func (x *ValidateOIDCSessionReply) ProtoReflect() protoreflect.Message {
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateOIDCSessionReply.ProtoReflect.Descriptor instead.
+func (*ValidateOIDCSessionReply) Descriptor() ([]byte, []int) {
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ValidateOIDCSessionReply) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
 type ValidateSubjectRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
@@ -457,7 +579,7 @@ type ValidateSubjectRequest struct {
 
 func (x *ValidateSubjectRequest) Reset() {
 	*x = ValidateSubjectRequest{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[6]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -469,7 +591,7 @@ func (x *ValidateSubjectRequest) String() string {
 func (*ValidateSubjectRequest) ProtoMessage() {}
 
 func (x *ValidateSubjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[6]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -482,7 +604,7 @@ func (x *ValidateSubjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateSubjectRequest.ProtoReflect.Descriptor instead.
 func (*ValidateSubjectRequest) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{6}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ValidateSubjectRequest) GetUserId() string {
@@ -503,7 +625,7 @@ type ValidateSubjectReply struct {
 
 func (x *ValidateSubjectReply) Reset() {
 	*x = ValidateSubjectReply{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[7]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -515,7 +637,7 @@ func (x *ValidateSubjectReply) String() string {
 func (*ValidateSubjectReply) ProtoMessage() {}
 
 func (x *ValidateSubjectReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[7]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -528,7 +650,7 @@ func (x *ValidateSubjectReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateSubjectReply.ProtoReflect.Descriptor instead.
 func (*ValidateSubjectReply) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{7}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ValidateSubjectReply) GetEnabled() bool {
@@ -561,7 +683,7 @@ type IntegrationGetUserRequest struct {
 
 func (x *IntegrationGetUserRequest) Reset() {
 	*x = IntegrationGetUserRequest{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[8]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -573,7 +695,7 @@ func (x *IntegrationGetUserRequest) String() string {
 func (*IntegrationGetUserRequest) ProtoMessage() {}
 
 func (x *IntegrationGetUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[8]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -586,7 +708,7 @@ func (x *IntegrationGetUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrationGetUserRequest.ProtoReflect.Descriptor instead.
 func (*IntegrationGetUserRequest) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{8}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *IntegrationGetUserRequest) GetUserId() string {
@@ -605,7 +727,7 @@ type IntegrationUserReply struct {
 
 func (x *IntegrationUserReply) Reset() {
 	*x = IntegrationUserReply{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[9]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -617,7 +739,7 @@ func (x *IntegrationUserReply) String() string {
 func (*IntegrationUserReply) ProtoMessage() {}
 
 func (x *IntegrationUserReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[9]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -630,7 +752,7 @@ func (x *IntegrationUserReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrationUserReply.ProtoReflect.Descriptor instead.
 func (*IntegrationUserReply) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{9}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *IntegrationUserReply) GetUser() *User {
@@ -649,7 +771,7 @@ type BatchGetUsersRequest struct {
 
 func (x *BatchGetUsersRequest) Reset() {
 	*x = BatchGetUsersRequest{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[10]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -661,7 +783,7 @@ func (x *BatchGetUsersRequest) String() string {
 func (*BatchGetUsersRequest) ProtoMessage() {}
 
 func (x *BatchGetUsersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[10]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -674,7 +796,7 @@ func (x *BatchGetUsersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchGetUsersRequest.ProtoReflect.Descriptor instead.
 func (*BatchGetUsersRequest) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{10}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *BatchGetUsersRequest) GetUserIds() []string {
@@ -693,7 +815,7 @@ type IntegrationUsersReply struct {
 
 func (x *IntegrationUsersReply) Reset() {
 	*x = IntegrationUsersReply{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[11]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -705,7 +827,7 @@ func (x *IntegrationUsersReply) String() string {
 func (*IntegrationUsersReply) ProtoMessage() {}
 
 func (x *IntegrationUsersReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[11]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -718,7 +840,7 @@ func (x *IntegrationUsersReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrationUsersReply.ProtoReflect.Descriptor instead.
 func (*IntegrationUsersReply) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{11}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *IntegrationUsersReply) GetItems() []*User {
@@ -738,7 +860,7 @@ type SessionAuthorizationRequest struct {
 
 func (x *SessionAuthorizationRequest) Reset() {
 	*x = SessionAuthorizationRequest{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[12]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +872,7 @@ func (x *SessionAuthorizationRequest) String() string {
 func (*SessionAuthorizationRequest) ProtoMessage() {}
 
 func (x *SessionAuthorizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[12]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +885,7 @@ func (x *SessionAuthorizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionAuthorizationRequest.ProtoReflect.Descriptor instead.
 func (*SessionAuthorizationRequest) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{12}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SessionAuthorizationRequest) GetSessionToken() string {
@@ -792,7 +914,7 @@ type SessionAuthorizationReply struct {
 
 func (x *SessionAuthorizationReply) Reset() {
 	*x = SessionAuthorizationReply{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[13]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -804,7 +926,7 @@ func (x *SessionAuthorizationReply) String() string {
 func (*SessionAuthorizationReply) ProtoMessage() {}
 
 func (x *SessionAuthorizationReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[13]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -817,7 +939,7 @@ func (x *SessionAuthorizationReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionAuthorizationReply.ProtoReflect.Descriptor instead.
 func (*SessionAuthorizationReply) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{13}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SessionAuthorizationReply) GetPermissions() []*PermissionSummary {
@@ -859,7 +981,7 @@ type AuthorizationObjectFacts struct {
 
 func (x *AuthorizationObjectFacts) Reset() {
 	*x = AuthorizationObjectFacts{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[14]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -871,7 +993,7 @@ func (x *AuthorizationObjectFacts) String() string {
 func (*AuthorizationObjectFacts) ProtoMessage() {}
 
 func (x *AuthorizationObjectFacts) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[14]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -884,7 +1006,7 @@ func (x *AuthorizationObjectFacts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizationObjectFacts.ProtoReflect.Descriptor instead.
 func (*AuthorizationObjectFacts) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{14}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AuthorizationObjectFacts) GetOwnerUserId() string {
@@ -920,7 +1042,7 @@ type ResourceAuthorizationRequest struct {
 
 func (x *ResourceAuthorizationRequest) Reset() {
 	*x = ResourceAuthorizationRequest{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[15]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -932,7 +1054,7 @@ func (x *ResourceAuthorizationRequest) String() string {
 func (*ResourceAuthorizationRequest) ProtoMessage() {}
 
 func (x *ResourceAuthorizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[15]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -945,7 +1067,7 @@ func (x *ResourceAuthorizationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceAuthorizationRequest.ProtoReflect.Descriptor instead.
 func (*ResourceAuthorizationRequest) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{15}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ResourceAuthorizationRequest) GetSessionToken() string {
@@ -989,7 +1111,7 @@ type ResourceAuthorizationReply struct {
 
 func (x *ResourceAuthorizationReply) Reset() {
 	*x = ResourceAuthorizationReply{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[16]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1001,7 +1123,7 @@ func (x *ResourceAuthorizationReply) String() string {
 func (*ResourceAuthorizationReply) ProtoMessage() {}
 
 func (x *ResourceAuthorizationReply) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[16]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1014,7 +1136,7 @@ func (x *ResourceAuthorizationReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceAuthorizationReply.ProtoReflect.Descriptor instead.
 func (*ResourceAuthorizationReply) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{16}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ResourceAuthorizationReply) GetAllowed() bool {
@@ -1064,7 +1186,7 @@ type IntegrationRevokeSessionRequest struct {
 
 func (x *IntegrationRevokeSessionRequest) Reset() {
 	*x = IntegrationRevokeSessionRequest{}
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[17]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1076,7 +1198,7 @@ func (x *IntegrationRevokeSessionRequest) String() string {
 func (*IntegrationRevokeSessionRequest) ProtoMessage() {}
 
 func (x *IntegrationRevokeSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_usercenter_v1_integration_proto_msgTypes[17]
+	mi := &file_api_usercenter_v1_integration_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1089,7 +1211,7 @@ func (x *IntegrationRevokeSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrationRevokeSessionRequest.ProtoReflect.Descriptor instead.
 func (*IntegrationRevokeSessionRequest) Descriptor() ([]byte, []int) {
-	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{17}
+	return file_api_usercenter_v1_integration_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *IntegrationRevokeSessionRequest) GetSessionToken() string {
@@ -1153,7 +1275,15 @@ const file_api_usercenter_v1_integration_proto_rawDesc = "" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x129\n" +
 	"\asession\x18\x03 \x01(\v2\x1f.api.usercenter.v1.SessionFactsR\asession\x12+\n" +
-	"\x04user\x18\x04 \x01(\v2\x17.api.usercenter.v1.UserR\x04user\"1\n" +
+	"\x04user\x18\x04 \x01(\v2\x17.api.usercenter.v1.UserR\x04user\"\xa5\x01\n" +
+	"\x1aValidateOIDCSessionRequest\x12\x1b\n" +
+	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12\x10\n" +
+	"\x03sub\x18\x02 \x01(\tR\x03sub\x12)\n" +
+	"\x10identity_version\x18\x03 \x01(\tR\x0fidentityVersion\x12\x10\n" +
+	"\x03sid\x18\x04 \x01(\tR\x03sid\x12\x1b\n" +
+	"\tgrant_ref\x18\x05 \x01(\tR\bgrantRef\"2\n" +
+	"\x18ValidateOIDCSessionReply\x12\x16\n" +
+	"\x06active\x18\x01 \x01(\bR\x06active\"1\n" +
 	"\x16ValidateSubjectRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\"s\n" +
 	"\x14ValidateSubjectReply\x12\x18\n" +
@@ -1197,9 +1327,10 @@ const file_api_usercenter_v1_integration_proto_rawDesc = "" +
 	"\rsession_token\x18\x03 \x01(\tR\fsessionToken\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason2\xbf\a\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason2\xb2\b\n" +
 	"\x12IntegrationService\x12e\n" +
-	"\x0fValidateSession\x12).api.usercenter.v1.ValidateSessionRequest\x1a'.api.usercenter.v1.ValidateSessionReply\x12e\n" +
+	"\x0fValidateSession\x12).api.usercenter.v1.ValidateSessionRequest\x1a'.api.usercenter.v1.ValidateSessionReply\x12q\n" +
+	"\x13ValidateOIDCSession\x12-.api.usercenter.v1.ValidateOIDCSessionRequest\x1a+.api.usercenter.v1.ValidateOIDCSessionReply\x12e\n" +
 	"\x0fValidateSubject\x12).api.usercenter.v1.ValidateSubjectRequest\x1a'.api.usercenter.v1.ValidateSubjectReply\x12`\n" +
 	"\aGetUser\x12,.api.usercenter.v1.IntegrationGetUserRequest\x1a'.api.usercenter.v1.IntegrationUserReply\x12b\n" +
 	"\rBatchGetUsers\x12'.api.usercenter.v1.BatchGetUsersRequest\x1a(.api.usercenter.v1.IntegrationUsersReply\x12w\n" +
@@ -1221,7 +1352,7 @@ func file_api_usercenter_v1_integration_proto_rawDescGZIP() []byte {
 	return file_api_usercenter_v1_integration_proto_rawDescData
 }
 
-var file_api_usercenter_v1_integration_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_api_usercenter_v1_integration_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_api_usercenter_v1_integration_proto_goTypes = []any{
 	(*AuthenticateRequest)(nil),             // 0: api.usercenter.v1.AuthenticateRequest
 	(*AuthenticateReply)(nil),               // 1: api.usercenter.v1.AuthenticateReply
@@ -1229,51 +1360,55 @@ var file_api_usercenter_v1_integration_proto_goTypes = []any{
 	(*SessionFacts)(nil),                    // 3: api.usercenter.v1.SessionFacts
 	(*ValidateSessionRequest)(nil),          // 4: api.usercenter.v1.ValidateSessionRequest
 	(*ValidateSessionReply)(nil),            // 5: api.usercenter.v1.ValidateSessionReply
-	(*ValidateSubjectRequest)(nil),          // 6: api.usercenter.v1.ValidateSubjectRequest
-	(*ValidateSubjectReply)(nil),            // 7: api.usercenter.v1.ValidateSubjectReply
-	(*IntegrationGetUserRequest)(nil),       // 8: api.usercenter.v1.IntegrationGetUserRequest
-	(*IntegrationUserReply)(nil),            // 9: api.usercenter.v1.IntegrationUserReply
-	(*BatchGetUsersRequest)(nil),            // 10: api.usercenter.v1.BatchGetUsersRequest
-	(*IntegrationUsersReply)(nil),           // 11: api.usercenter.v1.IntegrationUsersReply
-	(*SessionAuthorizationRequest)(nil),     // 12: api.usercenter.v1.SessionAuthorizationRequest
-	(*SessionAuthorizationReply)(nil),       // 13: api.usercenter.v1.SessionAuthorizationReply
-	(*AuthorizationObjectFacts)(nil),        // 14: api.usercenter.v1.AuthorizationObjectFacts
-	(*ResourceAuthorizationRequest)(nil),    // 15: api.usercenter.v1.ResourceAuthorizationRequest
-	(*ResourceAuthorizationReply)(nil),      // 16: api.usercenter.v1.ResourceAuthorizationReply
-	(*IntegrationRevokeSessionRequest)(nil), // 17: api.usercenter.v1.IntegrationRevokeSessionRequest
-	(*User)(nil),                            // 18: api.usercenter.v1.User
-	(*PermissionSummary)(nil),               // 19: api.usercenter.v1.PermissionSummary
-	(*Scope)(nil),                           // 20: api.usercenter.v1.Scope
-	(*emptypb.Empty)(nil),                   // 21: google.protobuf.Empty
+	(*ValidateOIDCSessionRequest)(nil),      // 6: api.usercenter.v1.ValidateOIDCSessionRequest
+	(*ValidateOIDCSessionReply)(nil),        // 7: api.usercenter.v1.ValidateOIDCSessionReply
+	(*ValidateSubjectRequest)(nil),          // 8: api.usercenter.v1.ValidateSubjectRequest
+	(*ValidateSubjectReply)(nil),            // 9: api.usercenter.v1.ValidateSubjectReply
+	(*IntegrationGetUserRequest)(nil),       // 10: api.usercenter.v1.IntegrationGetUserRequest
+	(*IntegrationUserReply)(nil),            // 11: api.usercenter.v1.IntegrationUserReply
+	(*BatchGetUsersRequest)(nil),            // 12: api.usercenter.v1.BatchGetUsersRequest
+	(*IntegrationUsersReply)(nil),           // 13: api.usercenter.v1.IntegrationUsersReply
+	(*SessionAuthorizationRequest)(nil),     // 14: api.usercenter.v1.SessionAuthorizationRequest
+	(*SessionAuthorizationReply)(nil),       // 15: api.usercenter.v1.SessionAuthorizationReply
+	(*AuthorizationObjectFacts)(nil),        // 16: api.usercenter.v1.AuthorizationObjectFacts
+	(*ResourceAuthorizationRequest)(nil),    // 17: api.usercenter.v1.ResourceAuthorizationRequest
+	(*ResourceAuthorizationReply)(nil),      // 18: api.usercenter.v1.ResourceAuthorizationReply
+	(*IntegrationRevokeSessionRequest)(nil), // 19: api.usercenter.v1.IntegrationRevokeSessionRequest
+	(*User)(nil),                            // 20: api.usercenter.v1.User
+	(*PermissionSummary)(nil),               // 21: api.usercenter.v1.PermissionSummary
+	(*Scope)(nil),                           // 22: api.usercenter.v1.Scope
+	(*emptypb.Empty)(nil),                   // 23: google.protobuf.Empty
 }
 var file_api_usercenter_v1_integration_proto_depIdxs = []int32{
 	3,  // 0: api.usercenter.v1.ValidateSessionReply.session:type_name -> api.usercenter.v1.SessionFacts
-	18, // 1: api.usercenter.v1.ValidateSessionReply.user:type_name -> api.usercenter.v1.User
-	18, // 2: api.usercenter.v1.IntegrationUserReply.user:type_name -> api.usercenter.v1.User
-	18, // 3: api.usercenter.v1.IntegrationUsersReply.items:type_name -> api.usercenter.v1.User
-	19, // 4: api.usercenter.v1.SessionAuthorizationReply.permissions:type_name -> api.usercenter.v1.PermissionSummary
-	14, // 5: api.usercenter.v1.ResourceAuthorizationRequest.object:type_name -> api.usercenter.v1.AuthorizationObjectFacts
-	20, // 6: api.usercenter.v1.ResourceAuthorizationReply.scope:type_name -> api.usercenter.v1.Scope
+	20, // 1: api.usercenter.v1.ValidateSessionReply.user:type_name -> api.usercenter.v1.User
+	20, // 2: api.usercenter.v1.IntegrationUserReply.user:type_name -> api.usercenter.v1.User
+	20, // 3: api.usercenter.v1.IntegrationUsersReply.items:type_name -> api.usercenter.v1.User
+	21, // 4: api.usercenter.v1.SessionAuthorizationReply.permissions:type_name -> api.usercenter.v1.PermissionSummary
+	16, // 5: api.usercenter.v1.ResourceAuthorizationRequest.object:type_name -> api.usercenter.v1.AuthorizationObjectFacts
+	22, // 6: api.usercenter.v1.ResourceAuthorizationReply.scope:type_name -> api.usercenter.v1.Scope
 	4,  // 7: api.usercenter.v1.IntegrationService.ValidateSession:input_type -> api.usercenter.v1.ValidateSessionRequest
-	6,  // 8: api.usercenter.v1.IntegrationService.ValidateSubject:input_type -> api.usercenter.v1.ValidateSubjectRequest
-	8,  // 9: api.usercenter.v1.IntegrationService.GetUser:input_type -> api.usercenter.v1.IntegrationGetUserRequest
-	10, // 10: api.usercenter.v1.IntegrationService.BatchGetUsers:input_type -> api.usercenter.v1.BatchGetUsersRequest
-	12, // 11: api.usercenter.v1.IntegrationService.GetSessionAuthorization:input_type -> api.usercenter.v1.SessionAuthorizationRequest
-	15, // 12: api.usercenter.v1.IntegrationService.GetResourceAuthorization:input_type -> api.usercenter.v1.ResourceAuthorizationRequest
-	17, // 13: api.usercenter.v1.IntegrationService.RevokeSession:input_type -> api.usercenter.v1.IntegrationRevokeSessionRequest
-	0,  // 14: api.usercenter.v1.IntegrationService.Authenticate:input_type -> api.usercenter.v1.AuthenticateRequest
-	2,  // 15: api.usercenter.v1.IntegrationService.CompleteMFA:input_type -> api.usercenter.v1.IntegrationCompleteMFARequest
-	5,  // 16: api.usercenter.v1.IntegrationService.ValidateSession:output_type -> api.usercenter.v1.ValidateSessionReply
-	7,  // 17: api.usercenter.v1.IntegrationService.ValidateSubject:output_type -> api.usercenter.v1.ValidateSubjectReply
-	9,  // 18: api.usercenter.v1.IntegrationService.GetUser:output_type -> api.usercenter.v1.IntegrationUserReply
-	11, // 19: api.usercenter.v1.IntegrationService.BatchGetUsers:output_type -> api.usercenter.v1.IntegrationUsersReply
-	13, // 20: api.usercenter.v1.IntegrationService.GetSessionAuthorization:output_type -> api.usercenter.v1.SessionAuthorizationReply
-	16, // 21: api.usercenter.v1.IntegrationService.GetResourceAuthorization:output_type -> api.usercenter.v1.ResourceAuthorizationReply
-	21, // 22: api.usercenter.v1.IntegrationService.RevokeSession:output_type -> google.protobuf.Empty
-	1,  // 23: api.usercenter.v1.IntegrationService.Authenticate:output_type -> api.usercenter.v1.AuthenticateReply
-	1,  // 24: api.usercenter.v1.IntegrationService.CompleteMFA:output_type -> api.usercenter.v1.AuthenticateReply
-	16, // [16:25] is the sub-list for method output_type
-	7,  // [7:16] is the sub-list for method input_type
+	6,  // 8: api.usercenter.v1.IntegrationService.ValidateOIDCSession:input_type -> api.usercenter.v1.ValidateOIDCSessionRequest
+	8,  // 9: api.usercenter.v1.IntegrationService.ValidateSubject:input_type -> api.usercenter.v1.ValidateSubjectRequest
+	10, // 10: api.usercenter.v1.IntegrationService.GetUser:input_type -> api.usercenter.v1.IntegrationGetUserRequest
+	12, // 11: api.usercenter.v1.IntegrationService.BatchGetUsers:input_type -> api.usercenter.v1.BatchGetUsersRequest
+	14, // 12: api.usercenter.v1.IntegrationService.GetSessionAuthorization:input_type -> api.usercenter.v1.SessionAuthorizationRequest
+	17, // 13: api.usercenter.v1.IntegrationService.GetResourceAuthorization:input_type -> api.usercenter.v1.ResourceAuthorizationRequest
+	19, // 14: api.usercenter.v1.IntegrationService.RevokeSession:input_type -> api.usercenter.v1.IntegrationRevokeSessionRequest
+	0,  // 15: api.usercenter.v1.IntegrationService.Authenticate:input_type -> api.usercenter.v1.AuthenticateRequest
+	2,  // 16: api.usercenter.v1.IntegrationService.CompleteMFA:input_type -> api.usercenter.v1.IntegrationCompleteMFARequest
+	5,  // 17: api.usercenter.v1.IntegrationService.ValidateSession:output_type -> api.usercenter.v1.ValidateSessionReply
+	7,  // 18: api.usercenter.v1.IntegrationService.ValidateOIDCSession:output_type -> api.usercenter.v1.ValidateOIDCSessionReply
+	9,  // 19: api.usercenter.v1.IntegrationService.ValidateSubject:output_type -> api.usercenter.v1.ValidateSubjectReply
+	11, // 20: api.usercenter.v1.IntegrationService.GetUser:output_type -> api.usercenter.v1.IntegrationUserReply
+	13, // 21: api.usercenter.v1.IntegrationService.BatchGetUsers:output_type -> api.usercenter.v1.IntegrationUsersReply
+	15, // 22: api.usercenter.v1.IntegrationService.GetSessionAuthorization:output_type -> api.usercenter.v1.SessionAuthorizationReply
+	18, // 23: api.usercenter.v1.IntegrationService.GetResourceAuthorization:output_type -> api.usercenter.v1.ResourceAuthorizationReply
+	23, // 24: api.usercenter.v1.IntegrationService.RevokeSession:output_type -> google.protobuf.Empty
+	1,  // 25: api.usercenter.v1.IntegrationService.Authenticate:output_type -> api.usercenter.v1.AuthenticateReply
+	1,  // 26: api.usercenter.v1.IntegrationService.CompleteMFA:output_type -> api.usercenter.v1.AuthenticateReply
+	17, // [17:27] is the sub-list for method output_type
+	7,  // [7:17] is the sub-list for method input_type
 	7,  // [7:7] is the sub-list for extension type_name
 	7,  // [7:7] is the sub-list for extension extendee
 	0,  // [0:7] is the sub-list for field type_name
@@ -1291,7 +1426,7 @@ func file_api_usercenter_v1_integration_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_usercenter_v1_integration_proto_rawDesc), len(file_api_usercenter_v1_integration_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

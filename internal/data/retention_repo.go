@@ -2,8 +2,13 @@ package data
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/mengbin92/user-center/internal/biz"
 )
@@ -64,10 +69,44 @@ func (r *retentionRepo) PurgeExternalIdentities(ctx context.Context, tx biz.Tx, 
 
 func (r *retentionRepo) PurgeSessions(ctx context.Context, tx biz.Tx, userID int64) error {
 	db := r.d.dbOr(tx).WithContext(ctx)
-	if err := db.Where("user_id = ?", userID).Delete(&sessionPO{}).Error; err != nil {
+	for _, record := range []any{&oidcConsentRequestPO{}, &oidcCodePO{}, &oidcRefreshPO{}, &oidcGrantPO{}, &oidcConsentPO{}} {
+		if err := db.Where("user_id = ?", userID).Delete(record).Error; err != nil {
+			return err
+		}
+	}
+	if err := db.Where("session_id IN (?)", db.Model(&sessionPO{}).Select("id").Where("user_id=?", userID)).Delete(&sessionRolePO{}).Error; err != nil {
 		return err
 	}
-	return db.Where("session_id NOT IN (SELECT id FROM iam_sessions)").Delete(&sessionRolePO{}).Error
+	return db.Where("user_id = ?", userID).Delete(&sessionPO{}).Error
+}
+
+func (r *retentionRepo) ExpireOIDC(ctx context.Context, tx biz.Tx, cutoff time.Time, limit int, dry bool) (int64, error) {
+	db := r.d.dbOr(tx).WithContext(ctx)
+	var total int64
+	for _, spec := range []struct{ table, key string }{
+		{"oidc_consent_requests", "handle_hash"}, {"oidc_authorization_codes", "code_hash"},
+		{"oidc_refresh_tokens", "token_hash"}, {"oidc_grants", "grant_ref"},
+	} {
+		if total >= int64(limit) {
+			break
+		}
+		where := "expires_at < ? AND NOT EXISTS (SELECT 1 FROM user_legal_holds h WHERE h.user_id = " + spec.table + ".user_id AND h.released_at IS NULL)"
+		var ids []string
+		if err := db.Table(spec.table).Where(where, cutoff).Order("expires_at, "+spec.key).
+			Limit(limit-int(total)).Pluck(spec.key, &ids).Error; err != nil {
+			return 0, err
+		}
+		if dry || len(ids) == 0 {
+			total += int64(len(ids))
+			continue
+		}
+		res := db.Exec("DELETE FROM "+spec.table+" WHERE "+spec.key+" IN ? AND "+where, ids, cutoff)
+		if res.Error != nil {
+			return 0, res.Error
+		}
+		total += res.RowsAffected
+	}
+	return total, nil
 }
 
 func (r *retentionRepo) PurgeMFA(ctx context.Context, tx biz.Tx, userID int64) error {
@@ -89,4 +128,51 @@ func (r *retentionRepo) PurgeWebAuthn(ctx context.Context, tx biz.Tx, userID int
 func itoa(v int64) string {
 	// Deliberately local: retention payloads only ever contain decimal ids.
 	return strconv.FormatInt(v, 10)
+}
+
+func (r *retentionRepo) ExpiredExports(ctx context.Context, now time.Time, limit int) ([]*biz.ExportJob, error) {
+	var rows []exportJobPO
+	err := r.d.db.WithContext(ctx).Where("status=? AND expires_at <= ?", biz.ExportReady, now).Order("expires_at,id").Limit(limit).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*biz.ExportJob, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, exportToBiz(row))
+	}
+	return out, nil
+}
+
+// A missing file is a successful retry after a crash between unlink and commit.
+func (r *retentionRepo) ExpireExport(ctx context.Context, tx biz.Tx, job *biz.ExportJob, now time.Time, dir string) (bool, error) {
+	name := job.ArtifactName
+	id, err := uuid.Parse(strings.TrimSuffix(name, ".csv"))
+	if tx == nil || err != nil || name != id.String()+".csv" {
+		return false, biz.ErrDependency
+	}
+	db := r.d.dbOr(tx).WithContext(ctx)
+	res := db.Model(&exportJobPO{}).Where("id=? AND status=? AND expires_at<=? AND artifact_name=?", job.ID, biz.ExportReady, now, name).Update("status", "expired")
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
+	}
+	var n int64
+	if err := db.Model(&exportJobPO{}).Where("artifact_name=? AND id<>?", name, job.ID).Count(&n).Error; err != nil || n > 0 {
+		return false, biz.ErrDependency
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, biz.ErrDependency
+	}
+	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	return true, nil
 }

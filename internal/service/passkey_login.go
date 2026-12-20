@@ -53,9 +53,6 @@ func (s *AuthService) CompletePasskeyLogin(ctx context.Context, req *usercv1.Com
 		PasswordChangeRequired: result.PasswordChangeRequired,
 		RecycledSessions:       int32(result.RecycledSessions),
 	}
-	if result.User != nil {
-		reply.MfaEnrollmentRequired = s.uc.MFAEnrollmentRequired(ctx, result.User)
-	}
 	if result.Status == "mfa_required" {
 		reply.ChallengeId = result.ChallengeID
 		reply.ChallengeExpiresAt = result.ChallengeExpires.Format(timeLayout)
