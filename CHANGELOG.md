@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-20
+
+本版按 **MINOR** 发布。新增按客户端配置的 OIDC 会话绑定、内部在线校验和精确撤权事件。升级需补齐平台迁移至 021。[发布说明](docs/releases/release-v0.14.0.md)
+
 ### Added
 
 - OIDC 客户端可按应用绑定门户会话。新增受控 `ValidateOIDCSession`、`session.revoked@2`、`oidc.grant.revoked` 和同归属接入范围。需先执行平台迁移 021，按[运维说明](docs/operations.md#12-oidc-会话绑定)分批开启。
