@@ -235,7 +235,11 @@ func (m *Middleware) prepare(w http.ResponseWriter, r *http.Request) (context.Co
 		return ctx, true
 	}
 	if c, err := r.Cookie(service.SessionCookie); err == nil && c.Value != "" {
-		actor, err := m.sessions.ValidateSession(ctx, c.Value)
+		validate := m.sessions.ValidateSession
+		if path == "/oidc/authorize" || path == "/oidc/logout" || strings.HasPrefix(path, "/api/v1/me/oidc-requests/") {
+			validate = m.sessions.ValidateOIDCBrowserSession
+		}
+		actor, err := validate(ctx, c.Value)
 		if err == nil && actor.Session != nil && actor.Session.ApplicationCode != biz.ApplicationCode {
 			// Sessions issued by the internal gRPC login are scoped to their
 			// calling application and must not be replayed as browser cookies.

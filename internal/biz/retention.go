@@ -156,6 +156,9 @@ func (uc *RetentionUsecase) anonymize(ctx context.Context, userID int64, at, cut
 		if held {
 			return ErrPermissionDenied
 		}
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, userID, "", "account_anonymized", at); err != nil {
+			return err
+		}
 		for _, purge := range []func(context.Context, Tx, int64) error{
 			uc.repo.PurgeExternalIdentities,
 			uc.repo.PurgeSessions,
@@ -178,6 +181,34 @@ func (uc *RetentionUsecase) anonymize(ctx context.Context, userID int64, at, cut
 		return uc.emit(ctx, tx, "user", userID, 0, "user.anonymized", string(payload))
 	})
 	return changed && err == nil, err
+}
+
+type OIDCRetentionReport struct {
+	DryRun  bool      `json:"dry_run"`
+	Cutoff  time.Time `json:"cutoff"`
+	Records int64     `json:"records"`
+}
+
+func (uc *RetentionUsecase) CleanOIDC(ctx context.Context, in RetentionOptions) (*OIDCRetentionReport, error) {
+	if in.RetentionDays <= 0 || in.RetentionDays > int(time.Duration(math.MaxInt64)/(24*time.Hour)) || in.Limit < 1 || in.Limit > 1000 {
+		return nil, Validation("OIDC 清理参数无效")
+	}
+	report := &OIDCRetentionReport{DryRun: in.DryRun, Cutoff: uc.Clock.Now().UTC().Add(-time.Duration(in.RetentionDays) * 24 * time.Hour)}
+	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		n, err := uc.repo.ExpireOIDC(ctx, tx, report.Cutoff, in.Limit, in.DryRun)
+		if err != nil {
+			return ErrDependency
+		}
+		report.Records = n
+		if in.DryRun || n == 0 {
+			return nil
+		}
+		return uc.audit(ctx, tx, ActorContext{Actor: authorization.Actor{ServiceID: "retention-job"}}, "oidc.retention.cleanup", "oidc", "{}", string(mustJSON(report)), "{}", "expired OIDC records", "success")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
 }
 
 type ExportRetentionReport struct {

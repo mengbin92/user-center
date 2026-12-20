@@ -137,9 +137,6 @@ func (uc *UserUsecase) ChangePassword(ctx context.Context, actor ActorContext, c
 	if err != nil {
 		return ErrDependency
 	}
-	if err := uc.clearStepUp(ctx, actor.Session); err != nil {
-		return err
-	}
 	now := uc.Clock.Now().UTC()
 	return uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		if err := uc.lockUserGeneration(ctx, tx, actor.User.ID, actor.Session.IdentityVersion); err != nil {
@@ -164,23 +161,8 @@ func (uc *UserUsecase) ChangePassword(ctx context.Context, actor ActorContext, c
 		if err := uc.RecordPasswordHistory(ctx, tx, actor.User.ID, hash, policy); err != nil {
 			return ErrDependency
 		}
-		version, err := uc.Users.BumpIdentityVersion(ctx, tx, actor.User.ID)
+		version, err := uc.refreshCredentialSessions(ctx, tx, actor)
 		if err != nil {
-			return err
-		}
-		rows, err := uc.Sessions.ListByUser(ctx, tx, actor.User.ID)
-		if err != nil {
-			return err
-		}
-		for _, s := range rows {
-			if s.ID == actor.Session.ID {
-				continue
-			}
-			if err := uc.Sessions.Revoke(ctx, tx, s.ID, &now); err != nil {
-				return err
-			}
-		}
-		if err := uc.Sessions.SetIdentityVersion(ctx, tx, actor.Session.ID, version); err != nil {
 			return err
 		}
 		if err := uc.audit(ctx, tx, actor, "credential.password.change", itoa(actor.User.ID), "{}", "{}", "{}", "self-service password change", "success"); err != nil {
@@ -352,7 +334,7 @@ func (uc *UserUsecase) ConfirmAdminEmailChange(ctx context.Context, actor ActorC
 		if err != nil {
 			return err
 		}
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, targetID, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, targetID, "", "admin_email_change", now); err != nil {
 			return err
 		}
 		if err := uc.Flows.Complete(ctx, tx, c.ID, "admin_email_change", targetID, "email"); err != nil {
@@ -814,7 +796,7 @@ func (uc *UserUsecase) SetStatus(ctx context.Context, actor ActorContext, id int
 			return err
 		}
 		if status == UserStatusDisabled {
-			if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+			if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "account_disabled", now); err != nil {
 				return err
 			}
 		}
@@ -886,7 +868,7 @@ func (uc *UserUsecase) Archive(ctx context.Context, actor ActorContext, id int64
 		if err != nil {
 			return err
 		}
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "account_archived", now); err != nil {
 			return err
 		}
 		if err := uc.audit(ctx, tx, actor, "identity.user.archive", itoa(id), before, u.Status, "{}", reason, "success"); err != nil {
@@ -953,7 +935,7 @@ func (uc *UserUsecase) ResetMFA(ctx context.Context, actor ActorContext, id int6
 			return err
 		}
 		now := uc.Clock.Now().UTC()
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "mfa_reset", now); err != nil {
 			return err
 		}
 		version, err := uc.Users.BumpIdentityVersion(ctx, tx, id)
@@ -990,13 +972,18 @@ func (uc *UserUsecase) RevokeUserSessions(ctx context.Context, actor ActorContex
 		if _, err := uc.managementTarget(ctx, tx, actor, id, true); err != nil {
 			return err
 		}
+		var n int
+		var err error
 		if all {
-			if err := uc.Sessions.RevokeAllForUser(ctx, tx, id, &now); err != nil {
+			if n, err = uc.revokeAllUserSessionsInTx(ctx, tx, id, "", "admin_session_revoke", now); err != nil {
 				return err
 			}
 		} else {
+			slices.Sort(ids)
+			ids = slices.Compact(ids)
+			targets := make([]*Session, 0, len(ids))
 			for _, sid := range ids {
-				s, err := uc.Sessions.Get(ctx, tx, sid)
+				s, err := uc.Sessions.GetByIDForUpdate(ctx, tx, sid)
 				if errors.Is(err, ErrResourceNotFound) {
 					continue
 				}
@@ -1006,13 +993,17 @@ func (uc *UserUsecase) RevokeUserSessions(ctx context.Context, actor ActorContex
 				if s.UserID != id {
 					return ErrPermissionDenied
 				}
-				if err := uc.Sessions.Revoke(ctx, tx, sid, &now); err != nil {
-					return err
-				}
+				targets = append(targets, s)
+			}
+			if n, err = uc.revokeSessionsInTx(ctx, tx, id, targets, "admin_session_revoke", now); err != nil {
+				return err
 			}
 		}
 		if err := uc.audit(ctx, tx, actor, "identity.user.sessions.revoke", itoa(id), "{}", "{}", "{}", reason, "success"); err != nil {
 			return err
+		}
+		if n == 0 {
+			return nil
 		}
 		payload, _ := jsonx.Marshal(map[string]any{"user_id": id, "revoke_all": all})
 		return uc.emit(ctx, tx, "user", id, 0, "session.revoked", string(payload))

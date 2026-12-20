@@ -187,6 +187,13 @@ GET  /oidc/userinfo                      Bearer access token
 - 客户端管理：`GET/POST /admin/oidc-clients`、`PATCH /{id}`、`{id}:rotate-secret`、`{id}:disable`；密钥只返回一次。
 - 交互式同意（V2.4）：无有效同意时 `/oidc/authorize` 302 到 `/consent?handle=<opaque>`；`prompt=consent` 强制重新征询，`prompt=none` 且缺少同意时返回 `interaction_required`。`/me/oidc-consents` 可列出与撤销。
 
+### 6.3 会话绑定与撤权
+
+- OIDC 客户端创建和更新支持 `session_bound`，默认关闭。PATCH 省略时保留当前策略，显式传 `false` 可关闭。开启后拒绝未绑定的旧码、刷新令牌和 Access Token。已绑定的凭据始终校验来源会话和授权，即使随后关闭策略。
+- 同意页只能由发起授权的浏览器会话读取和提交。没有可信来源的历史同意页需要重新授权。绑定时同一浏览器的多个应用共享 `sid`。每次兑换生成独立 `grant_ref`，无需 `offline_access`。Access Token 携带两者及十进制字符串 `identity_version`，ID Token 仅新增 `sid`。
+- 刷新保留原授权，不能扩大 scope 或延长原授权和来源会话的绝对期限。授权、同意、刷新、UserInfo 和在线校验均不续门户空闲期。来源会话过期或被撤销时，UserInfo 返回 HTTP 401，兑换和刷新返回 HTTP 400 `invalid_grant`。
+- 撤回应用同意会终止该用户在该应用的待同意请求、未用码、授权和刷新链。刷新重放会终止该次授权及整条刷新链。其他设备或应用按实际命中范围处理。
+
 ## 7. 内部 gRPC
 
 `IntegrationService` 仅注册在 `:9090`，不注册浏览器 HTTP 方法。调用方必须携带数据库接入客户端的 `authorization: Bearer <client_id.secret>`；凭据状态/有效期/方法白名单逐次校验。旧 `USER_CENTER_INTEGRATION_TOKEN` 旁路已移除。
@@ -194,11 +201,23 @@ GET  /oidc/userinfo                      Bearer access token
 | RPC | 语义 |
 |---|---|
 | `ValidateSession` | 校验原始会话令牌、应用、身份版本、状态、有效期；application_code 必填且等于签发值（V1 为 user-center） |
+| `ValidateOIDCSession` | 从已验证的 Access Token 提取 `client_id`、`sub`、`identity_version`、`sid`、`grant_ref`，五项均为字符串。仅返回 `active` 布尔值 |
 | `ValidateSubject` | 只读用户启停与身份版本，供调用方组合本地凭据状态 |
 | `GetUser` / `BatchGetUsers` | 最小核心资料，批量 ≤100 |
 | `GetSessionAuthorization` | 校验应用后，仅返回调用方 service_owner 拥有资源的权限投影 + 菜单键 |
 | `GetResourceAuthorization` | execution_point 等于 operation；提供真实 owner_user_id/resource_id；调用方匹配资源 owner；返回该对象最小范围与 valid_until |
 | `RevokeSession` | 携带 session_token 用户证明与 reason，只撤销同用户/同应用会话；审计与撤销同事务 |
+
+### 7.1 校验范围与明确订阅
+
+通过 `/api/v1/admin/integration-clients` 创建或更新接入客户端，`allowed_methods` 加入 `ValidateOIDCSession`，`oidc_client_ids` 填同一 `service_owner` 下的 OIDC 客户端公开 ID。更新会整体替换授权范围，空列表或省略会清空。无效或过期机器凭据返回 `Unauthenticated`，缺少方法许可、目标不在清单中或归属不符返回 `PermissionDenied`，依赖故障返回 `Unavailable`。账号受限、版本错误、会话或授权无效、引用不匹配时返回 `active=false`。调用方仅在本次校验成功且为真时放行。
+
+| `event_subscriptions` 显式订阅 | 事件类型与版本 | `payload` |
+|---|---|---|
+| `session.revoked@2` | `session.revoked` v2 | `user_id`、`client_id`、非空 `session_refs`（即 sid）、`cause` |
+| `oidc.grant.revoked` 或 `oidc.grant.revoked@1` | `oidc.grant.revoked` v1 | `user_id`、`client_id`、非空 `grant_refs`、`cause` |
+
+每个事件仅覆盖一个目标客户端，每批最多 100 个引用。`*` 和裸 `session.revoked` 都不覆盖这两类精确事件。v1 会话撤销不含内部会话编号，缺少引用时按已知授权逐条对账，不能据此退出整个账号。签名、重试和幂等见[架构说明](architecture.md#8-outbox-与接入客户端)。
 
 ## 8. 错误码
 

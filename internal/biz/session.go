@@ -13,6 +13,15 @@ import (
 // actor. The database row, user status and identity version are all checked;
 // a signed cookie alone is never sufficient.
 func (uc *SessionUsecase) ValidateSession(ctx context.Context, raw string) (ActorContext, error) {
+	return uc.validateSession(ctx, raw, true)
+}
+
+// OIDC requests must never extend the lifetime of the upstream session.
+func (uc *SessionUsecase) ValidateOIDCBrowserSession(ctx context.Context, raw string) (ActorContext, error) {
+	return uc.validateSession(ctx, raw, false)
+}
+
+func (uc *SessionUsecase) validateSession(ctx context.Context, raw string, touch bool) (ActorContext, error) {
 	if raw == "" {
 		return ActorContext{}, ErrUnauthenticated
 	}
@@ -82,7 +91,9 @@ func (uc *SessionUsecase) ValidateSession(ctx context.Context, raw string) (Acto
 	if cred != nil && PasswordExpired(cred.ChangedAt, settings.PasswordPolicy(), now) {
 		passwordChangeRequired = true
 	}
-	_ = uc.Sessions.Touch(ctx, nil, session.ID, now, now.Add(idle))
+	if touch {
+		_ = uc.Sessions.Touch(ctx, nil, session.ID, now, now.Add(idle))
+	}
 	return ActorContext{
 		User:                   user,
 		Session:                session,
@@ -111,46 +122,45 @@ func (uc *SessionUsecase) List(ctx context.Context, actor ActorContext) ([]*Sess
 }
 
 func (uc *SessionUsecase) RevokeOwn(ctx context.Context, actor ActorContext, id string) error {
-	s, err := uc.Sessions.Get(ctx, nil, id)
-	if err != nil || s.UserID != actor.User.ID {
-		return ErrResourceNotFound
-	}
 	now := uc.Clock.Now().UTC()
-	if err := uc.Sessions.Revoke(ctx, nil, id, &now); err != nil {
-		return ErrDependency
+	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		if err := uc.lockRevocationActor(ctx, tx, actor); err != nil {
+			return err
+		}
+		s, err := uc.Sessions.GetByIDForUpdate(ctx, tx, id)
+		if err != nil && !errors.Is(err, ErrResourceNotFound) {
+			return ErrDependency
+		}
+		if err != nil || s.UserID != actor.User.ID {
+			return ErrResourceNotFound
+		}
+		n, err := uc.revokeSessionsInTx(ctx, tx, actor.User.ID, []*Session{s}, "session_revoke", now)
+		if err != nil || n == 0 {
+			return err
+		}
+		return uc.audit(ctx, tx, actor, "session.revoke", s.ID, "{}", "{}", "{}", "self-service revocation", "success")
+	})
+	if err != nil {
+		return err
 	}
-	_ = uc.StepUp.Delete(ctx, StepUpKey(s))
 	uc.recordSecurity(ctx, actor.User.ID, actor.Session.ID, "session_revoke", "success", actor.IP, actor.UserAgent, actor.RequestID)
 	return nil
 }
 
 func (uc *SessionUsecase) RevokeOthers(ctx context.Context, actor ActorContext) error {
 	now := uc.Clock.Now().UTC()
-	var revoked []*Session
 	err := uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		if err := uc.lockUserGeneration(ctx, tx, actor.User.ID, actor.Session.IdentityVersion); err != nil {
+		if err := uc.lockRevocationActor(ctx, tx, actor); err != nil {
 			return err
 		}
-		rows, err := uc.Sessions.ListByUser(ctx, tx, actor.User.ID)
-		if err != nil {
-			return ErrDependency
+		n, err := uc.revokeAllUserSessionsInTx(ctx, tx, actor.User.ID, actor.Session.ID, "session_revoke_others", now)
+		if err != nil || n == 0 {
+			return err
 		}
-		for _, s := range rows {
-			if s.ID == actor.Session.ID || s.RevokedAt != nil {
-				continue
-			}
-			if err := uc.Sessions.Revoke(ctx, tx, s.ID, &now); err != nil {
-				return ErrDependency
-			}
-			revoked = append(revoked, s)
-		}
-		return nil
+		return uc.audit(ctx, tx, actor, "session.revoke_others", itoa(actor.User.ID), "{}", "{}", "{}", "self-service revocation", "success")
 	})
 	if err != nil {
 		return err
-	}
-	for _, s := range revoked {
-		_ = uc.StepUp.Delete(ctx, StepUpKey(s))
 	}
 	// Recorded even when nothing was revoked: "user revoked other sessions" is
 	// exactly the signal an incident review looks for, and an empty result is

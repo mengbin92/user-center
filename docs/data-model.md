@@ -51,6 +51,7 @@
 | 列 | 说明 |
 |---|---|
 | `id` | 会话 ID（UUID），审计引用 |
+| `oidc_sid` | 首次绑定授权时分配的随机外部引用，唯一索引，未绑定为 NULL |
 | `user_id` | 归属用户 |
 | `application_code` | 应用标识（V1 为 `user-center`） |
 | `credential_hash` | 会话令牌 SHA-256，唯一 |
@@ -88,13 +89,14 @@ V2.3 起角色/分配合法上下文为 `platform` 与 `organization:{id}`：零
 
 | 表 | 说明 |
 |---|---|
-| `event_outbox` | 与业务写同事务；`event_id` 唯一；`aggregate_revision` 用于消费端拒绝旧版本覆盖 |
+| `event_outbox` | 与业务写同事务；`event_id` 唯一；精确撤权按 `target_client_id` 和 `target_service_owner` 路由，不能用 `aggregate_revision` 丢弃独立撤权事件 |
 | `event_deliveries` | `(event_id, subscriber_id)` 唯一；`attempts`、`next_retry_at`、`status`、`last_error` |
-| `integration_clients` | `client_id`、`code`、`service_owner`、`credential_hash`、`credential_version`、`allowed_methods` JSON、`event_subscriptions` JSON、`callback_url`、`expires_at`、`revision` |
+| `integration_clients` | `client_id`、`code`、`service_owner`、`credential_hash`、`credential_version`、`allowed_methods` JSON、`event_subscriptions` JSON、`oidc_client_ids` JSON、`callback_url`、`expires_at`、`revision` |
 | `legacy_import_batches` | `batch_id`、`source_commit`、`snapshot_position`、`counts`、`fingerprint`、`state`、`error`、`completed_at` |
-| `oidc_clients` | `client_id` 唯一、`name`、`service_owner`、`status`、`secret_hash`、`redirect_uris` JSON、`scopes` JSON、`public`、`require_pkce`、access/refresh TTL、`revision` |
-| `oidc_authorization_codes` | `code_hash` 主键、`client_id`、`user_id`、`redirect_uri`、`scope`、`nonce`、`code_challenge`/method、`auth_time`、`expires_at`、`consumed_at` |
-| `oidc_refresh_tokens` | `token_hash` 主键、`client_id`、`user_id`、`scope`、`auth_time`、`expires_at`、`revoked_at` |
+| `oidc_clients` | `client_id` 唯一、`name`、`service_owner`、`status`、`secret_hash`、`redirect_uris` JSON、`scopes` JSON、`public`、`require_pkce`、`session_bound`（默认关闭）、access/refresh TTL、`revision` |
+| `oidc_grants` | 每次绑定兑换一条记录，`grant_ref` 区分大小写，保存 `session_id`、`client_id`、签发时的 `service_owner`、`user_id`、`identity_version`、`scope`、创建、到期和撤销时间 |
+| `oidc_authorization_codes` | `code_hash` 主键、绑定时的 `session_id`、`identity_version`、`client_id`、`user_id`、`redirect_uri`、`scope`、`nonce`、`code_challenge`/method、`auth_time`、`expires_at`、`consumed_at` |
+| `oidc_refresh_tokens` | `token_hash` 主键、`identity_version`、`family_id`（绑定链为带 `gr_` 前缀的 grant_ref）、`client_id`、`user_id`、`scope`、`auth_time`、`expires_at`、`revoked_at` |
 | `organizations` | `code` 唯一、`name`、`status`、`revision`、`created_by`、`archived_at` | 组织是成员、部门与 IAM 策略的边界；平台管理员可见全部 |
 | `organization_members` | `(organization_id,user_id)` 唯一、`role` (`owner/admin/member`)、`department_id`、`status`、`revision`、`joined_at` | 成员角色是内置组织角色（`org_owner/org_admin/org_member`）的投影；至少保留一名 owner |
 | `organization_departments` | `(organization_id,code)` 唯一、`parent_id`、`name`、`status`、`revision` | 部门树禁止环；成员可挂接部门 |
@@ -145,3 +147,7 @@ V2.3 起角色/分配合法上下文为 `platform` 与 `organization:{id}`：零
 - 018 在 tenant_schemas 增加 platform_retired_at。prepared 仅证明结构准备完成，ready 才允许读取已切换的租户。清理凭据与源数据清理共同提交。
 - 019 在 organizations 增加 event_revision，从同一组织历史事件的最大版本初始化。只用于 Outbox 排序，独立于组织编辑版本。
 - 020 在 directory_sources 增加 lease_id 和 lease_until。租约争用不改变配置 revision。运行历史和游标共用提交边界。
+
+### 平台迁移 021
+
+`oidc_consent_requests` 保存发起会话 `session_id` 和当时的 `session_bound`。两者区分同意页归属和凭据绑定策略。授权记录按来源会话、用户与应用、过期时间建立索引。刷新记录另按授权引用与用户应用组合索引。撤权事件保留签发时的服务归属，接收方还须匹配投递时的当前归属。全部位于平台 schema。

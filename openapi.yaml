@@ -4167,6 +4167,10 @@ components:
                     type: string
                 reason:
                     type: string
+                oidc_client_ids:
+                    type: array
+                    items:
+                        type: string
         api.usercenter.v1.CreateMenuItemRequest:
             type: object
             properties:
@@ -4226,6 +4230,8 @@ components:
                     type: array
                     items:
                         type: string
+                session_bound:
+                    type: boolean
         api.usercenter.v1.CreateOrgAssignmentRequest:
             type: object
             properties:
@@ -4948,6 +4954,11 @@ components:
                     type: array
                     items:
                         type: string
+                oidc_client_ids:
+                    type: array
+                    items:
+                        type: string
+                    description: Only explicitly listed OIDC clients under this service_owner are allowed.
                 callback_url:
                     type: string
                 credential_version:
@@ -5092,6 +5103,9 @@ components:
                     type: boolean
                 require_pkce:
                     type: boolean
+                session_bound:
+                    type: boolean
+                    description: Require the originating portal session for new and existing credentials.
                 access_token_ttl_seconds:
                     type: integer
                     format: int32
@@ -6395,6 +6409,11 @@ components:
                     type: string
                 reason:
                     type: string
+                oidc_client_ids:
+                    type: array
+                    items:
+                        type: string
+                    description: Replaces the complete scope. An empty list revokes all OIDC access.
         api.usercenter.v1.UpdateMeRequest:
             type: object
             properties:
@@ -6467,6 +6486,9 @@ components:
                     type: array
                     items:
                         type: string
+                session_bound:
+                    type: boolean
+                    description: Omission preserves the current policy. False explicitly disables it.
         api.usercenter.v1.UpdateOrgConstraintRequest:
             type: object
             properties:

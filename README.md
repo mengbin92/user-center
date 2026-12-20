@@ -150,11 +150,13 @@ scripts/                  开发与检查脚本
 | OIDC Provider | `/.well-known/openid-configuration`、`/oidc/jwks`、`/oidc/authorize`、`/oidc/token`、`/oidc/userinfo`；管理端 `/admin/oidc-clients*` |
 | 组织 | `/api/v1/orgs`、`/orgs/{id}`、`/members*`、`/departments*`、`/iam/roles*`、`/iam/assignments*`、`/audits`；管理端 `/admin/organizations` |
 | 审计 / 配置 | `/admin/audits*`、`/admin/settings/auth`、`/admin/settings/email` |
-| 内部 gRPC | `ValidateSession`、`ValidateSubject`、`GetUser`、`BatchGetUsers`、`GetSessionAuthorization`、`GetResourceAuthorization`、`RevokeSession` |
+| 内部 gRPC | `ValidateSession`、`ValidateOIDCSession`、`ValidateSubject`、`GetUser`、`BatchGetUsers`、`GetSessionAuthorization`、`GetResourceAuthorization`、`RevokeSession` |
 
 完整契约见 [`openapi.yaml`](openapi.yaml) 与 `api/usercenter/v1/*.proto`。错误使用 HTTP 状态 + 稳定 `reason`（`REVISION_CONFLICT`、`STEP_UP_REQUIRED`、`PERMISSION_DENIED` 等），详见 [docs/api.md](docs/api.md)。
 
 ## 实现范围与已知差异
+
+**未发布 · OIDC 会话绑定**　升级先执行平台迁移 021。管理端可按应用开启来源会话绑定，并为同归属接入客户端配置在线校验与精确撤权事件。默认关闭，启用后旧的未绑定凭据需要重新授权。参见[接口契约](docs/api.md#7-内部-grpc)与[启用和回退](docs/operations.md#12-oidc-会话绑定)。
 
 **已实现（V1）**：用户生命周期（创建/资料/启停/归档）、密码与邮箱变更、管理员邮箱变更、强制首次改密、TOTP + 恢复码、管理员强制 MFA、Step-up、会话治理、角色/会话角色、权限目录、角色继承、授权分配（含列表与批量，事务内整批拒绝）、委派、职责分离、菜单投影、授权解释/模拟、审计与导出、认证配置、GitHub/Google 登录与绑定、接入客户端管理、gRPC 客户端鉴权、Outbox Webhook 投递、`cmd/import-legacy` 离线导入。
 

@@ -256,7 +256,10 @@ func (uc *IntegrationUsecase) RevokeSession(ctx context.Context, raw, sessionID,
 		return err
 	}
 	return uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
-		s, err := uc.Sessions.Get(ctx, tx, sessionID)
+		if err := uc.lockRevocationActor(ctx, tx, actor); err != nil {
+			return err
+		}
+		s, err := uc.Sessions.GetByIDForUpdate(ctx, tx, sessionID)
 		if errors.Is(err, ErrResourceNotFound) {
 			return nil
 		}
@@ -270,14 +273,54 @@ func (uc *IntegrationUsecase) RevokeSession(ctx context.Context, raw, sessionID,
 			return nil
 		}
 		now := uc.Clock.Now().UTC()
-		if err := uc.Sessions.Revoke(ctx, tx, sessionID, &now); err != nil {
-			return ErrDependency
+		if _, err := uc.revokeSessionsInTx(ctx, tx, s.UserID, []*Session{s}, "integration_revoke", now); err != nil {
+			return err
 		}
 		actor.Actor.ServiceID = client.ClientID
 		if err := uc.audit(ctx, tx, actor, "session.revoke", sessionID, "{}", "{}", "{}", reason, "success"); err != nil {
 			return err
 		}
-		payload, _ := jsonx.Marshal(map[string]string{"user_id": itoa(s.UserID), "session_id": sessionID})
+		payload, _ := jsonx.Marshal(map[string]string{"user_id": itoa(s.UserID)})
 		return uc.emit(ctx, tx, "user", s.UserID, s.IdentityVersion, "session.revoked", string(payload))
 	})
+}
+
+// ValidateOIDCSession reads the same snapshot and applies the same checks as UserInfo.
+func (uc *IntegrationUsecase) ValidateOIDCSession(ctx context.Context, clientID string, userID int64, version uint64, sid, grantRef string) (bool, error) {
+	caller, err := integrationClientFromContext(ctx)
+	if err != nil {
+		return false, err
+	}
+	var active bool
+	err = uc.OIDCClients.ReadOIDCSnapshot(ctx, func(ctx context.Context, tx Tx) error {
+		current, err := uc.IntegrationClients.GetByClientID(ctx, tx, caller.ClientID)
+		if err != nil && !errors.Is(err, ErrResourceNotFound) {
+			return ErrDependency
+		}
+		if err != nil || !current.ActiveAt(uc.Clock.Now()) || current.CredentialVersion != caller.CredentialVersion ||
+			!uc.AllowedMethod(current, "/api.usercenter.v1.IntegrationService/ValidateOIDCSession") ||
+			!slices.Contains(current.OIDCClientIDs, clientID) {
+			return ErrPermissionDenied
+		}
+		client, err := uc.OIDCClients.GetOIDCClientByClientID(ctx, tx, clientID)
+		if err != nil && !errors.Is(err, ErrOIDCClientNotFound) {
+			return ErrDependency
+		}
+		if err != nil || current.ServiceOwner == "" || client.ServiceOwner != current.ServiceOwner {
+			return ErrPermissionDenied
+		}
+		if client.Status != "active" || userID <= 0 || version == 0 || sid == "" || grantRef == "" {
+			return nil
+		}
+		user, err := uc.oidcUser(ctx, tx, userID, version)
+		if err != nil || user == nil {
+			return err
+		}
+		active, err = uc.validOIDCGrant(ctx, tx, client, user, sid, grantRef)
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return active, nil
 }

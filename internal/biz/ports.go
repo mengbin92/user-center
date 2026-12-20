@@ -99,8 +99,9 @@ type SessionRepo interface {
 	Get(context.Context, Tx, string) (*Session, error)
 	ListByUser(context.Context, Tx, int64) ([]*Session, error)
 	Touch(context.Context, Tx, string, time.Time, time.Time) error
-	Revoke(context.Context, Tx, string, *time.Time) error
-	RevokeAllForUser(context.Context, Tx, int64, *time.Time) error
+	Revoke(context.Context, Tx, int64, []string, time.Time) error
+	SetOIDCSID(context.Context, Tx, string, string) error
+	GetByIDForUpdate(context.Context, Tx, string) (*Session, error)
 	CountActive(context.Context, Tx) (int64, error)
 	ListActiveRoleIDs(context.Context, Tx, string) ([]int64, error)
 	SetActiveRoleIDs(context.Context, Tx, string, []int64, uint64) error
@@ -294,6 +295,7 @@ type OutboxRepo interface {
 	EnsureDelivery(context.Context, Tx, string, string, time.Time) error
 	DueDeliveries(context.Context, Tx, time.Time, int) ([]*Delivery, error)
 	ListDeliveries(context.Context, Tx, string, int, int) ([]*Delivery, int64, error)
+	GetEvent(context.Context, Tx, string) (*Event, error)
 	RetryDelivery(context.Context, Tx, string, string, uint64) error
 	MarkDelivered(context.Context, *Delivery, time.Time) error
 	MarkRetry(context.Context, *Delivery, time.Time, string) error
@@ -332,9 +334,11 @@ type SecretBox interface {
 }
 
 type OIDCClientRepo interface {
+	ReadOIDCSnapshot(context.Context, func(context.Context, Tx) error) error
 	ListOIDCClients(context.Context, Tx) ([]*OIDCClient, error)
 	GetOIDCClient(context.Context, Tx, int64) (*OIDCClient, error)
 	GetOIDCClientByClientID(context.Context, Tx, string) (*OIDCClient, error)
+	LockOIDCClient(context.Context, Tx, string) (*OIDCClient, error)
 	CreateOIDCClient(context.Context, Tx, *OIDCClient) (*OIDCClient, error)
 	UpdateOIDCClient(context.Context, Tx, *OIDCClient, uint64) (*OIDCClient, error)
 	RotateOIDCClientSecret(context.Context, Tx, int64, string, uint64) (*OIDCClient, error)
@@ -343,16 +347,23 @@ type OIDCClientRepo interface {
 
 type OIDCCodeRepo interface {
 	CreateOIDCCode(context.Context, Tx, *OIDCCode) error
+	OIDCTokenSource(context.Context, string, string, bool) (int64, string, error)
 	ConsumeOIDCCode(context.Context, Tx, string, string, string, time.Time) (*OIDCCode, error)
 	CreateOIDCRefreshToken(context.Context, Tx, *OIDCRefreshToken) error
 	ConsumeOIDCRefreshToken(context.Context, Tx, string, string, time.Time) (*OIDCRefreshToken, error)
-	RevokeOIDCGrants(context.Context, Tx, string, int64, time.Time) error
+	RevokeOIDCCredentials(context.Context, Tx, string, int64, time.Time) error
+	CreateOIDCGrant(context.Context, Tx, *OIDCGrant) error
+	GetOIDCGrant(context.Context, Tx, string) (*OIDCGrant, error)
+	RevokeOIDCGrantByRef(context.Context, Tx, string, string, int64, time.Time) (*OIDCGrant, error)
+	RevokeOIDCGrantsBySessionIDs(context.Context, Tx, []string, time.Time) ([]*OIDCGrant, error)
+	RevokeOIDCGrantsByUserClient(context.Context, Tx, string, int64, time.Time) ([]*OIDCGrant, error)
 }
 
 // OIDCConsentRepo owns granted scopes and the parked authorize requests.
 // RetentionRepo owns the personal-data cleanup primitives. All writes take a
 // transaction so anonymization, purges, audit and event commit atomically.
 type RetentionRepo interface {
+	ExpireOIDC(context.Context, Tx, time.Time, int, bool) (int64, error)
 	ExpiredExports(context.Context, time.Time, int) ([]*ExportJob, error)
 	ExpireExport(context.Context, Tx, *ExportJob, time.Time, string) (bool, error)
 	ListRetentionCandidates(context.Context, Tx, time.Time, int) ([]*User, error)

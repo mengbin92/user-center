@@ -137,10 +137,6 @@ func (uc *SecurityUsecase) Confirm(ctx context.Context, actor ActorContext, code
 	state.Revision++
 	state.Failures = 0
 	state.LockedUntil = time.Time{}
-	if err := uc.clearStepUp(ctx, actor.Session); err != nil {
-		return nil, err
-	}
-
 	err = uc.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
 		if err := uc.lockUserGeneration(ctx, tx, actor.User.ID, actor.Session.IdentityVersion); err != nil {
 			return err
@@ -181,10 +177,7 @@ func (uc *SecurityUsecase) changeMFA(ctx context.Context, actor ActorContext, pa
 		if factorErr != nil {
 			return factorErr
 		}
-		if err := change(ctx, tx); err != nil {
-			return err
-		}
-		return uc.clearStepUp(ctx, actor.Session)
+		return change(ctx, tx)
 	})
 	if err != nil {
 		return err
@@ -309,13 +302,6 @@ func StepUpKey(session *Session) string {
 	return session.ID + ":" + uitoa(session.IdentityVersion)
 }
 
-func (s *Services) clearStepUp(ctx context.Context, session *Session) error {
-	if err := s.StepUp.Delete(ctx, StepUpKey(session)); err != nil {
-		return ErrDependency
-	}
-	return nil
-}
-
 const resetMFAAfter = `{"totp_enabled":false,"passkey_count":0,"recovery_codes_remaining":0}`
 
 func (s *Services) resetSecondFactors(ctx context.Context, tx Tx, userID int64) error {
@@ -333,19 +319,16 @@ func (s *Services) refreshCredentialSessions(ctx context.Context, tx Tx, actor A
 	if err != nil {
 		return 0, err
 	}
-	sessions, err := s.Sessions.ListByUser(ctx, tx, actor.User.ID)
-	if err != nil {
+	now := s.Clock.Now().UTC()
+	if _, err := s.revokeAllUserSessionsInTx(ctx, tx, actor.User.ID, actor.Session.ID, "credential_changed", now); err != nil {
 		return 0, err
 	}
-	now := s.Clock.Now().UTC()
-	for _, session := range sessions {
-		if session.ID == actor.Session.ID {
-			continue
-		}
-		if err := s.Sessions.Revoke(ctx, tx, session.ID, &now); err != nil {
-			return 0, err
-		}
+	// The current browser stays signed in. Use grant references so a
+	// delayed notification cannot revoke subsequent logins under the same sid.
+	if err := s.revokeSessionGrants(ctx, tx, actor.User.ID, []string{actor.Session.ID}, nil, EventOIDCGrantRevoked, "credential_changed", now); err != nil {
+		return 0, err
 	}
+	forgetStepUpAfterCommit(ctx, actor.Session)
 	if err := s.Sessions.SetIdentityVersion(ctx, tx, actor.Session.ID, version); err != nil {
 		return 0, err
 	}

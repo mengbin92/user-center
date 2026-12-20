@@ -42,6 +42,8 @@ message IntegrationClient {
   string status = 5;
   repeated string allowed_methods = 6;
   repeated string event_subscriptions = 7;
+  // Only explicitly listed OIDC clients under this service_owner are allowed.
+  repeated string oidc_client_ids = 13;
   string callback_url = 8;
   int32 credential_version = 9;
   string expires_at = 10;
@@ -69,6 +71,7 @@ message CreateIntegrationClientRequest {
   string callback_url = 5;
   string expires_at = 6;
   string reason = 7;
+  repeated string oidc_client_ids = 8;
 }
 
 message UpdateIntegrationClientRequest {
@@ -78,6 +81,8 @@ message UpdateIntegrationClientRequest {
   string callback_url = 4;
   string expected_revision = 5;
   string reason = 6;
+  // Replaces the complete scope. An empty list revokes all OIDC access.
+  repeated string oidc_client_ids = 7;
 }
 
 message RotateIntegrationClientCredentialRequest {

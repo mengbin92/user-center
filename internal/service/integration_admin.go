@@ -20,7 +20,7 @@ func NewIntegrationAdminService(uc *biz.IntegrationAdminUsecase) *IntegrationAdm
 func integrationClientProto(c *biz.IntegrationClient) *usercv1.IntegrationClient {
 	out := &usercv1.IntegrationClient{
 		Id: id(c.ID), ClientId: c.ClientID, Code: c.Code, ServiceOwner: c.ServiceOwner,
-		Status: c.Status, AllowedMethods: c.AllowedMethods, EventSubscriptions: c.EventSubscriptions,
+		Status: c.Status, AllowedMethods: c.AllowedMethods, EventSubscriptions: c.EventSubscriptions, OidcClientIds: c.OIDCClientIDs,
 		CallbackUrl: c.CallbackURL, CredentialVersion: int32(c.CredentialVersion),
 		ExpiresAt: tptr(c.ExpiresAt), CreatedAt: ts(c.CreatedAt), Revision: rev(c.Revision),
 	}
@@ -58,7 +58,7 @@ func (s *IntegrationAdminService) CreateIntegrationClient(ctx context.Context, r
 	}
 	result, err := s.uc.CreateClient(ctx, actor, &biz.IntegrationClient{
 		Code: req.GetCode(), ServiceOwner: req.GetServiceOwner(),
-		AllowedMethods: req.GetAllowedMethods(), EventSubscriptions: req.GetEventSubscriptions(),
+		AllowedMethods: req.GetAllowedMethods(), EventSubscriptions: req.GetEventSubscriptions(), OIDCClientIDs: req.GetOidcClientIds(),
 		CallbackURL: req.GetCallbackUrl(), ExpiresAt: expPtr,
 	}, auditReason)
 	if err != nil {
@@ -88,7 +88,7 @@ func (s *IntegrationAdminService) UpdateIntegrationClient(ctx context.Context, r
 	}
 	c, err := s.uc.UpdateClient(ctx, actor, &biz.IntegrationClient{
 		ID: clientID, AllowedMethods: req.GetAllowedMethods(),
-		EventSubscriptions: req.GetEventSubscriptions(), CallbackURL: req.GetCallbackUrl(),
+		EventSubscriptions: req.GetEventSubscriptions(), OIDCClientIDs: req.GetOidcClientIds(), CallbackURL: req.GetCallbackUrl(),
 	}, expected, auditReason)
 	if err != nil {
 		return nil, err

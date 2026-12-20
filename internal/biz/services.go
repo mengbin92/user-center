@@ -134,7 +134,7 @@ func NewServices(
 		IntegrationClients: integrationClients, OIDCClients: oidcClients,
 		OIDCCodes: oidcCodes, OIDCConsents: oidcConsents, OIDCSigner: oidcSigner,
 		WebAuthn: webAuthn, Organizations: organizations,
-		OrgIAM: orgIAM, Tx: tx,
+		OrgIAM: orgIAM, Tx: sessionTxManager{TxManager: tx, stepUp: stepUp},
 		Clock: clock, IDs: ids, Secrets: secrets, OAuth: oauth,
 		SessionTTL: 12 * time.Hour, IdleTimeout: time.Hour, StepUpTTL: 5 * time.Minute,
 		ChallengeTTL: 10 * time.Minute, ResetTTL: 30 * time.Minute,

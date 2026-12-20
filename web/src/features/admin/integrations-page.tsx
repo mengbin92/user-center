@@ -48,6 +48,7 @@ import type {
 
 const INTEGRATION_METHODS = [
   'ValidateSession',
+  'ValidateOIDCSession',
   'ValidateSubject',
   'GetUser',
   'BatchGetUsers',
@@ -113,6 +114,7 @@ export function AdminIntegrationsPage() {
   const [selectedMethods, setSelectedMethods] = useState<Set<string>>(
     new Set(['ValidateSession']),
   )
+  const [oidcIds, setOidcIds] = useState('')
   const [eventSubscriptions, setEventSubscriptions] = useState('')
   const [callbackUrl, setCallbackUrl] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
@@ -122,6 +124,7 @@ export function AdminIntegrationsPage() {
     setCode('')
     setServiceOwner('')
     setSelectedMethods(new Set(['ValidateSession']))
+    setOidcIds('')
     setEventSubscriptions('')
     setCallbackUrl('')
     setExpiresAt('')
@@ -135,6 +138,7 @@ export function AdminIntegrationsPage() {
         service_owner: serviceOwner.trim(),
         allowed_methods: [...selectedMethods],
         event_subscriptions: splitList(eventSubscriptions),
+        oidc_client_ids: splitList(oidcIds),
         callback_url: callbackUrl.trim() || undefined,
         expires_at: toRfc3339(expiresAt),
         reason: createReason.trim(),
@@ -151,6 +155,7 @@ export function AdminIntegrationsPage() {
 
   const [editTarget, setEditTarget] = useState<IntegrationClient | null>(null)
   const [editMethods, setEditMethods] = useState<Set<string>>(new Set())
+  const [editOidcIds, setEditOidcIds] = useState('')
   const [editEvents, setEditEvents] = useState('')
   const [editCallback, setEditCallback] = useState('')
   const [editReason, setEditReason] = useState('')
@@ -158,6 +163,7 @@ export function AdminIntegrationsPage() {
   const openEdit = (client: IntegrationClient) => {
     setEditTarget(client)
     setEditMethods(normalizeMethods(client.allowed_methods))
+    setEditOidcIds((client.oidc_client_ids ?? []).join(', '))
     setEditEvents((client.event_subscriptions ?? []).join(', '))
     setEditCallback(client.callback_url ?? '')
     setEditReason('')
@@ -170,6 +176,7 @@ export function AdminIntegrationsPage() {
         id: editTarget.id,
         allowed_methods: [...editMethods],
         event_subscriptions: splitList(editEvents),
+        oidc_client_ids: splitList(editOidcIds),
         callback_url: editCallback.trim(),
         expected_revision: editTarget.revision ?? '0',
         reason: editReason.trim(),
@@ -671,10 +678,13 @@ export function AdminIntegrationsPage() {
           </div>
         </div>
 
+        <Field label="授权的 OIDC 客户端 ID" htmlFor="integration-oidc" hint="仅允许同一服务归属的应用。多个 ID 用逗号分隔，留空表示不授权。">
+          <Input id="integration-oidc" value={oidcIds} onChange={(event) => setOidcIds(event.target.value)} />
+        </Field>
         <Field
           label="事件订阅"
           htmlFor="integration-events"
-          hint="逗号或换行分隔，例如 user.created,user.status.changed；* 表示全部。"
+          hint="用逗号分隔。* 只覆盖普通事件，精确撤权需显式订阅 session.revoked@2 和 oidc.grant.revoked。"
         >
           <Input
             id="integration-events"
@@ -734,7 +744,7 @@ export function AdminIntegrationsPage() {
           if (!updateClient.isPending) setEditTarget(null)
         }}
         title="更新接入客户端"
-        description="提交时携带当前 revision；允许方法、事件订阅与回调地址会整体覆盖。"
+        description="提交时携带当前 revision；允许方法、OIDC 授权范围、事件订阅与回调地址会整体覆盖。"
         size="lg"
         bodyClassName="space-y-3"
         dismissible={!updateClient.isPending}
@@ -775,7 +785,10 @@ export function AdminIntegrationsPage() {
             ))}
           </div>
         </div>
-        <Field label="事件订阅" htmlFor="integration-edit-events">
+        <Field label="授权的 OIDC 客户端 ID" htmlFor="integration-edit-oidc" hint="多个同归属的 ID 用逗号分隔。清空将撤销全部 OIDC 访问权限。">
+          <Input id="integration-edit-oidc" value={editOidcIds} onChange={(event) => setEditOidcIds(event.target.value)} />
+        </Field>
+        <Field label="事件订阅" htmlFor="integration-edit-events" hint="用逗号分隔。* 只覆盖普通事件，精确撤权需显式订阅 session.revoked@2 和 oidc.grant.revoked。">
           <Input
             id="integration-edit-events"
             value={editEvents}

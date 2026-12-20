@@ -51,3 +51,40 @@ func TestOutboxLeaseRecoveryAndSubscriptionRemoval(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, cancelled)
 }
+
+func TestOIDCBindingOutboxSkipsUnrelatedBacklog(t *testing.T) {
+	d := testData(t)
+	ctx := t.Context()
+	repo := NewOutboxRepo(d)
+	client, err := NewIntegrationClientRepo(d).Create(ctx, nil, &biz.IntegrationClient{
+		ClientID: "observer", Code: "observer", ServiceOwner: "app", Status: "active",
+		EventSubscriptions: []string{"session.revoked@2"}, OIDCClientIDs: []string{"target"}, CallbackURL: "https://example.com/callback",
+	})
+	require.NoError(t, err)
+	_, err = NewOIDCClientRepo(d).CreateOIDCClient(ctx, nil, &biz.OIDCClient{ClientID: "target", ServiceOwner: "app"})
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	for _, id := range []string{"a", "b", "c"} {
+		ev := &biz.Event{EventID: id, EventType: "session.revoked", SchemaVersion: 2, TargetClientID: "other", TargetServiceOwner: "app", Payload: "{}", OccurredAt: now}
+		if id == "c" {
+			ev.TargetClientID = "target"
+		}
+		require.NoError(t, repo.Append(ctx, nil, ev))
+	}
+	rows, err := repo.PendingEventsForClient(ctx, nil, client, 1)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "c", rows[0].EventID)
+	require.NoError(t, repo.EnsureDelivery(ctx, nil, "c", client.ClientID, now))
+	// A cancelled claim at the head of the queue must not stop the worker.
+	require.NoError(t, repo.EnsureDelivery(ctx, nil, "a", client.ClientID, now.Add(-time.Second)))
+	valid, err := repo.DueDeliveries(ctx, nil, now, 1)
+	require.NoError(t, err)
+	require.Len(t, valid, 1)
+	require.Equal(t, "c", valid[0].EventID)
+	require.NoError(t, repo.MarkRetry(ctx, valid[0], now, "test"))
+	require.NoError(t, d.DB().Exec("UPDATE oidc_clients SET service_owner='new' WHERE client_id='target'").Error)
+	due, err := repo.DueDeliveries(ctx, nil, now, 1)
+	require.NoError(t, err)
+	require.Empty(t, due)
+}

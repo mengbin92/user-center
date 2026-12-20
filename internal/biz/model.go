@@ -111,6 +111,7 @@ type Session struct {
 	UserID          int64
 	ApplicationCode string
 	TokenHash       string
+	OIDCSID         string
 	UserAgent       string
 	IPMasked        string
 	IssuedAt        time.Time
@@ -330,14 +331,16 @@ type ExportJob struct {
 }
 
 type Event struct {
-	EventID           string
-	AggregateType     string
-	AggregateID       int64
-	AggregateRevision uint64
-	EventType         string
-	SchemaVersion     int
-	Payload           string
-	OccurredAt        time.Time
+	EventID            string
+	AggregateType      string
+	AggregateID        int64
+	AggregateRevision  uint64
+	EventType          string
+	SchemaVersion      int
+	Payload            string
+	TargetClientID     string
+	TargetServiceOwner string
+	OccurredAt         time.Time
 }
 
 type OutboxDelivery struct {
@@ -359,6 +362,7 @@ type IntegrationClient struct {
 	CredentialVersion  int
 	AllowedMethods     []string
 	EventSubscriptions []string
+	OIDCClientIDs      []string
 	CallbackURL        string
 	ExpiresAt          *time.Time
 	Revision           uint64
@@ -366,20 +370,22 @@ type IntegrationClient struct {
 }
 
 type Delivery struct {
-	EventID           string
-	EventType         string
-	SubscriberID      string
-	Status            string
-	Attempts          int
-	NextRetryAt       time.Time
-	LastError         string
-	Payload           string
-	AggregateType     string
-	AggregateID       int64
-	AggregateRevision uint64
-	SchemaVersion     int
-	OccurredAt        time.Time
-	CallbackURL       string
+	EventID            string
+	EventType          string
+	SubscriberID       string
+	Status             string
+	Attempts           int
+	NextRetryAt        time.Time
+	LastError          string
+	Payload            string
+	AggregateType      string
+	AggregateID        int64
+	AggregateRevision  uint64
+	SchemaVersion      int
+	TargetClientID     string
+	TargetServiceOwner string
+	OccurredAt         time.Time
+	CallbackURL        string
 }
 
 type AuthSettings struct {
@@ -445,6 +451,7 @@ type OIDCClient struct {
 	Scopes                 []string
 	Public                 bool
 	RequirePKCE            bool
+	SessionBound           bool
 	AccessTTL              int
 	RefreshTTL             int
 	Revision               uint64
@@ -463,9 +470,11 @@ type OIDCConsent struct {
 
 // OIDCConsentRequest is the parked authorize request awaiting a decision.
 type OIDCConsentRequest struct {
+	SessionBound        bool
 	HandleHash          string
 	ClientID            string
 	UserID              int64
+	SessionID           string
 	RedirectURI         string
 	Scope               string
 	State               string
@@ -482,6 +491,7 @@ type OIDCCode struct {
 	CodeHash            string
 	ClientID            string
 	UserID              int64
+	SessionID           string
 	IdentityVersion     uint64
 	RedirectURI         string
 	Scope               string
@@ -490,6 +500,19 @@ type OIDCCode struct {
 	CodeChallengeMethod string
 	AuthTime            time.Time
 	ExpiresAt           time.Time
+}
+
+type OIDCGrant struct {
+	ServiceOwner    string
+	GrantRef        string
+	SessionID       string
+	ClientID        string
+	UserID          int64
+	IdentityVersion uint64
+	Scope           string
+	CreatedAt       time.Time
+	ExpiresAt       time.Time
+	RevokedAt       *time.Time
 }
 
 type OIDCRefreshToken struct {

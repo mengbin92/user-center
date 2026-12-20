@@ -13,6 +13,7 @@ option go_package = "github.com/mengbin92/user-center/api/usercenter/v1;usercv1"
 // requested application.
 service IntegrationService {
   rpc ValidateSession(ValidateSessionRequest) returns (ValidateSessionReply);
+  rpc ValidateOIDCSession(ValidateOIDCSessionRequest) returns (ValidateOIDCSessionReply);
   rpc ValidateSubject(ValidateSubjectRequest) returns (ValidateSubjectReply);
   rpc GetUser(IntegrationGetUserRequest) returns (IntegrationUserReply);
   rpc BatchGetUsers(BatchGetUsersRequest) returns (IntegrationUsersReply);
@@ -69,6 +70,20 @@ message ValidateSessionReply {
   string reason = 2;
   SessionFacts session = 3;
   User user = 4;
+}
+
+// Verified access-token claims. Callers need explicit same-owner client access.
+message ValidateOIDCSessionRequest {
+  string client_id = 1;
+  string sub = 2;
+  string identity_version = 3;
+  string sid = 4;
+  string grant_ref = 5;
+}
+
+// Invalid references return false. Unavailable dependencies are RPC errors.
+message ValidateOIDCSessionReply {
+  bool active = 1;
 }
 
 message ValidateSubjectRequest {

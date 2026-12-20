@@ -645,13 +645,11 @@ func (uc *AuthUsecase) evictExcessSessions(ctx context.Context, tx Tx, userID in
 		excess = len(live)
 	}
 	sort.Slice(live, func(i, j int) bool { return live[i].LastSeenAt.Before(live[j].LastSeenAt) })
-	for i := 0; i < excess; i++ {
-		if err := uc.Sessions.Revoke(ctx, tx, live[i].ID, &now); err != nil {
-			return 0, err
-		}
-		_ = uc.StepUp.Delete(ctx, StepUpKey(live[i]))
+	n, err := uc.revokeSessionsInTx(ctx, tx, userID, live[:excess], "session_evicted", now)
+	if err != nil {
+		return 0, err
 	}
-	return excess, nil
+	return n, uc.audit(ctx, tx, ActorContext{}, "session.evict", itoa(userID), "{}", "{}", "{}", "session limit", "success")
 }
 
 func (uc *AuthUsecase) activeRoleSubset(ctx context.Context, tx Tx, userID int64) ([]int64, error) {
@@ -692,15 +690,7 @@ func (uc *AuthUsecase) activeRoleSubset(ctx context.Context, tx Tx, userID int64
 }
 
 func (uc *AuthUsecase) Logout(ctx context.Context, actor ActorContext) error {
-	if actor.Session == nil {
-		return nil
-	}
-	now := uc.Clock.Now().UTC()
-	if err := uc.Sessions.Revoke(ctx, nil, actor.Session.ID, &now); err != nil {
-		return ErrDependency
-	}
-	_ = uc.StepUp.Delete(ctx, StepUpKey(actor.Session))
-	return nil
+	return uc.logout(ctx, actor, "portal_logout")
 }
 
 func (uc *AuthUsecase) CreatePasswordResetChallenge(ctx context.Context, identifier, ip string) (string, time.Time, error) {
@@ -831,7 +821,7 @@ func (uc *AuthUsecase) ResetPassword(ctx context.Context, challengeID, code, new
 		if err != nil {
 			return err
 		}
-		if err := uc.Sessions.RevokeAllForUser(ctx, tx, user.ID, &now); err != nil {
+		if _, err := uc.revokeAllUserSessionsInTx(ctx, tx, user.ID, "", "password_reset", now); err != nil {
 			return err
 		}
 		if err := uc.audit(ctx, tx, ActorContext{}, "credential.password.reset", itoa(user.ID), "{}", "{}", "{}", "self-service password reset", "success"); err != nil {

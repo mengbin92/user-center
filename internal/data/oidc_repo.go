@@ -2,7 +2,9 @@ package data
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -29,9 +31,17 @@ func oidcClientToBiz(p *oidcClientPO) *biz.OIDCClient {
 		ID: p.ID, ClientID: p.ClientID, Name: p.Name, ServiceOwner: p.ServiceOwner,
 		Status: p.Status, SecretHash: p.SecretHash, RedirectURIs: redirects, Scopes: scopes,
 		PostLogoutRedirectURIs: postLogout,
-		Public:                 p.Public, RequirePKCE: p.RequirePKCE, AccessTTL: p.AccessTTL,
+		Public:                 p.Public, RequirePKCE: p.RequirePKCE, SessionBound: p.SessionBound, AccessTTL: p.AccessTTL,
 		RefreshTTL: p.RefreshTTL, Revision: p.Revision, CreatedAt: p.CreatedAt.UTC(),
 	}
+}
+
+// Keep client, subject, session and grant reads on one primary snapshot,
+// including on deployments whose default isolation is READ COMMITTED.
+func (r *oidcRepo) ReadOIDCSnapshot(ctx context.Context, fn func(context.Context, biz.Tx) error) error {
+	return r.d.db.WithContext(ctx).Transaction(func(db *gorm.DB) error {
+		return fn(ctx, db)
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 }
 
 func (r *oidcRepo) ListOIDCClients(ctx context.Context, tx biz.Tx) ([]*biz.OIDCClient, error) {
@@ -63,11 +73,15 @@ func (r *oidcRepo) GetOIDCClient(ctx context.Context, tx biz.Tx, id int64) (*biz
 }
 
 func (r *oidcRepo) GetOIDCClientByClientID(ctx context.Context, tx biz.Tx, clientID string) (*biz.OIDCClient, error) {
+	return findOIDCClient(r.d.dbOr(tx).WithContext(ctx), clientID)
+}
+
+func (r *oidcRepo) LockOIDCClient(ctx context.Context, tx biz.Tx, clientID string) (*biz.OIDCClient, error) {
+	return findOIDCClient(r.d.dbOr(tx).WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}), clientID)
+}
+
+func findOIDCClient(db *gorm.DB, clientID string) (*biz.OIDCClient, error) {
 	var p oidcClientPO
-	db := r.d.dbOr(tx).WithContext(ctx)
-	if tx != nil {
-		db = db.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
 	err := db.Where("client_id = ?", clientID).First(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, biz.ErrOIDCClientNotFound
@@ -90,7 +104,7 @@ func (r *oidcRepo) CreateOIDCClient(ctx context.Context, tx biz.Tx, c *biz.OIDCC
 		ClientID: c.ClientID, Name: c.Name, ServiceOwner: c.ServiceOwner, Status: "active",
 		SecretHash: c.SecretHash, RedirectURIs: string(redirects), Scopes: string(scopes),
 		PostLogoutRedirectURIs: string(postLogout),
-		Public:                 c.Public, RequirePKCE: c.RequirePKCE, AccessTTL: c.AccessTTL,
+		Public:                 c.Public, RequirePKCE: c.RequirePKCE, SessionBound: c.SessionBound, AccessTTL: c.AccessTTL,
 		RefreshTTL: c.RefreshTTL, Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	if p.AccessTTL <= 0 {
@@ -112,7 +126,7 @@ func (r *oidcRepo) UpdateOIDCClient(ctx context.Context, tx biz.Tx, c *biz.OIDCC
 	res := r.d.dbOr(tx).WithContext(ctx).Model(&oidcClientPO{}).Where("id = ? AND revision = ?", c.ID, expected).Updates(map[string]any{
 		"name": c.Name, "redirect_uris": string(redirects), "scopes": string(scopes),
 		"post_logout_redirect_uris": string(postLogout),
-		"public":                    c.Public, "require_pkce": c.RequirePKCE,
+		"public":                    c.Public, "require_pkce": c.RequirePKCE, "session_bound": c.SessionBound,
 		"access_token_ttl_seconds": c.AccessTTL, "refresh_token_ttl_seconds": c.RefreshTTL,
 		"revision": expected + 1, "updated_at": time.Now().UTC(),
 	})
@@ -154,12 +168,33 @@ func (r *oidcRepo) DisableOIDCClient(ctx context.Context, tx biz.Tx, id int64, e
 func (r *oidcRepo) CreateOIDCCode(ctx context.Context, tx biz.Tx, c *biz.OIDCCode) error {
 	now := time.Now().UTC()
 	p := &oidcCodePO{
-		CodeHash: c.CodeHash, ClientID: c.ClientID, UserID: c.UserID, IdentityVersion: c.IdentityVersion,
+		CodeHash: c.CodeHash, ClientID: c.ClientID, UserID: c.UserID, SessionID: c.SessionID, IdentityVersion: c.IdentityVersion,
 		RedirectURI: c.RedirectURI, Scope: c.Scope, Nonce: c.Nonce,
 		CodeChallenge: c.CodeChallenge, CodeChallengeMethod: c.CodeChallengeMethod,
 		AuthTime: c.AuthTime, ExpiresAt: c.ExpiresAt, CreatedAt: now,
 	}
 	return r.d.dbOr(tx).WithContext(ctx).Create(p).Error
+}
+
+// Locate immutable lock keys before starting the MySQL transaction. No
+// consistent read may pin a pre-lock snapshot while waiting for the user.
+func (r *oidcRepo) OIDCTokenSource(ctx context.Context, clientID, hash string, refresh bool) (int64, string, error) {
+	db := r.d.db.WithContext(ctx)
+	var source struct {
+		UserID    int64
+		SessionID string
+	}
+	q := db.Table("oidc_authorization_codes").Select("user_id, session_id").Where("code_hash = ? AND client_id = ?", hash, clientID)
+	if refresh {
+		q = db.Table("oidc_refresh_tokens AS t").Select("t.user_id, g.session_id").
+			Joins("LEFT JOIN oidc_grants AS g ON g.grant_ref = t.family_id AND g.client_id = t.client_id AND g.user_id = t.user_id").
+			Where("t.token_hash = ? AND t.client_id = ?", hash, clientID)
+	}
+	err := q.Take(&source).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, "", biz.ErrOIDCInvalidGrant
+	}
+	return source.UserID, source.SessionID, err
 }
 
 func (r *oidcRepo) ConsumeOIDCCode(ctx context.Context, tx biz.Tx, hash, clientID, redirectURI string, now time.Time) (*biz.OIDCCode, error) {
@@ -185,7 +220,7 @@ func (r *oidcRepo) ConsumeOIDCCode(ctx context.Context, tx biz.Tx, hash, clientI
 		return nil, biz.ErrOIDCInvalidGrant
 	}
 	return &biz.OIDCCode{
-		CodeHash: p.CodeHash, ClientID: p.ClientID, UserID: p.UserID, IdentityVersion: p.IdentityVersion,
+		CodeHash: p.CodeHash, ClientID: p.ClientID, UserID: p.UserID, SessionID: p.SessionID, IdentityVersion: p.IdentityVersion,
 		RedirectURI: p.RedirectURI, Scope: p.Scope, Nonce: p.Nonce,
 		CodeChallenge: p.CodeChallenge, CodeChallengeMethod: p.CodeChallengeMethod,
 		AuthTime: p.AuthTime.UTC(), ExpiresAt: p.ExpiresAt.UTC(),
@@ -238,8 +273,13 @@ func (r *oidcRepo) ConsumeOIDCRefreshToken(ctx context.Context, tx biz.Tx, hash,
 	return refresh, nil
 }
 
-func (r *oidcRepo) RevokeOIDCGrants(ctx context.Context, tx biz.Tx, clientID string, userID int64, now time.Time) error {
+func (r *oidcRepo) RevokeOIDCCredentials(ctx context.Context, tx biz.Tx, clientID string, userID int64, now time.Time) error {
 	db := r.d.dbOr(tx).WithContext(ctx)
+	if err := db.Model(&oidcConsentRequestPO{}).
+		Where("client_id = ? AND user_id = ? AND consumed_at IS NULL AND expires_at > ?", clientID, userID, now).
+		Update("consumed_at", now).Error; err != nil {
+		return err
+	}
 	if err := db.Model(&oidcCodePO{}).
 		Where("client_id = ? AND user_id = ? AND consumed_at IS NULL AND expires_at > ?", clientID, userID, now).
 		Update("consumed_at", now).Error; err != nil {
@@ -248,6 +288,101 @@ func (r *oidcRepo) RevokeOIDCGrants(ctx context.Context, tx biz.Tx, clientID str
 	return db.Model(&oidcRefreshPO{}).
 		Where("client_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?", clientID, userID, now).
 		Update("revoked_at", now).Error
+}
+
+func oidcGrantToBiz(p *oidcGrantPO) *biz.OIDCGrant {
+	g := &biz.OIDCGrant{
+		GrantRef: p.GrantRef, ServiceOwner: p.ServiceOwner, SessionID: p.SessionID, ClientID: p.ClientID,
+		UserID: p.UserID, IdentityVersion: p.IdentityVersion, Scope: p.Scope,
+		CreatedAt: p.CreatedAt.UTC(), ExpiresAt: p.ExpiresAt.UTC(),
+	}
+	if p.RevokedAt != nil {
+		t := p.RevokedAt.UTC()
+		g.RevokedAt = &t
+	}
+	return g
+}
+
+func (r *oidcRepo) CreateOIDCGrant(ctx context.Context, tx biz.Tx, g *biz.OIDCGrant) error {
+	created := g.CreatedAt
+	if created.IsZero() {
+		created = time.Now().UTC()
+	}
+	return r.d.dbOr(tx).WithContext(ctx).Create(&oidcGrantPO{
+		GrantRef: g.GrantRef, ServiceOwner: g.ServiceOwner, SessionID: g.SessionID, ClientID: g.ClientID,
+		UserID: g.UserID, IdentityVersion: g.IdentityVersion, Scope: g.Scope,
+		CreatedAt: created, ExpiresAt: g.ExpiresAt,
+	}).Error
+}
+
+func (r *oidcRepo) GetOIDCGrant(ctx context.Context, tx biz.Tx, grantRef string) (*biz.OIDCGrant, error) {
+	var p oidcGrantPO
+	err := r.d.dbOr(tx).WithContext(ctx).Where("grant_ref = ?", grantRef).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, biz.ErrResourceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.GrantRef != grantRef {
+		return nil, biz.ErrResourceNotFound
+	}
+	return oidcGrantToBiz(&p), nil
+}
+
+func (r *oidcRepo) RevokeOIDCGrantByRef(ctx context.Context, tx biz.Tx, ref, clientID string, userID int64, now time.Time) (*biz.OIDCGrant, error) {
+	db := r.d.dbOr(tx).WithContext(ctx)
+	grants, err := revokeGrants(db, db.Where("grant_ref = ? AND client_id = ? AND user_id = ?", ref, clientID, userID), now)
+	if err != nil || len(grants) == 0 {
+		return nil, err
+	}
+	return grants[0], nil
+}
+
+func (r *oidcRepo) RevokeOIDCGrantsBySessionIDs(ctx context.Context, tx biz.Tx, sessionIDs []string, now time.Time) ([]*biz.OIDCGrant, error) {
+	db := r.d.dbOr(tx).WithContext(ctx)
+	var out []*biz.OIDCGrant
+	for batch := range slices.Chunk(sessionIDs, 500) {
+		grants, err := revokeGrants(db, db.Where("session_id IN ?", batch), now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, grants...)
+	}
+	return out, nil
+}
+
+func (r *oidcRepo) RevokeOIDCGrantsByUserClient(ctx context.Context, tx biz.Tx, clientID string, userID int64, now time.Time) ([]*biz.OIDCGrant, error) {
+	db := r.d.dbOr(tx).WithContext(ctx)
+	return revokeGrants(db, db.Where("client_id = ? AND user_id = ?", clientID, userID), now)
+}
+
+func revokeGrants(db, filter *gorm.DB, now time.Time) ([]*biz.OIDCGrant, error) {
+	var rows []oidcGrantPO
+	if err := filter.Clauses(clause.Locking{Strength: "UPDATE"}).Where("revoked_at IS NULL AND expires_at > ?", now).
+		Order("grant_ref").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]*biz.OIDCGrant, 0, len(rows))
+	for batch := range slices.Chunk(rows, 500) {
+		refs := make([]string, len(batch))
+		for i := range batch {
+			refs[i] = batch[i].GrantRef
+			out = append(out, oidcGrantToBiz(&batch[i]))
+		}
+		res := db.Model(&oidcGrantPO{}).Where("grant_ref IN ? AND revoked_at IS NULL", refs).Update("revoked_at", now)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected != int64(len(refs)) {
+			return nil, biz.ErrDependency
+		}
+		if err := db.Model(&oidcRefreshPO{}).Where("family_id IN ? AND revoked_at IS NULL", refs).
+			Update("revoked_at", now).Error; err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // --- consent ---
@@ -328,7 +463,7 @@ func (r *oidcRepo) DeleteConsent(ctx context.Context, tx biz.Tx, clientID string
 
 func (r *oidcRepo) CreateConsentRequest(ctx context.Context, tx biz.Tx, q *biz.OIDCConsentRequest) error {
 	p := &oidcConsentRequestPO{
-		HandleHash: q.HandleHash, ClientID: q.ClientID, UserID: q.UserID,
+		HandleHash: q.HandleHash, SessionBound: q.SessionBound, ClientID: q.ClientID, UserID: q.UserID, SessionID: q.SessionID,
 		RedirectURI: q.RedirectURI, Scope: q.Scope, State: q.State, Nonce: q.Nonce,
 		CodeChallenge: q.CodeChallenge, CodeChallengeMethod: q.CodeChallengeMethod,
 		AuthTime: q.AuthTime, IdentityVersion: q.IdentityVersion,
@@ -376,7 +511,7 @@ func (r *oidcRepo) ConsumeConsentRequest(ctx context.Context, tx biz.Tx, hash st
 
 func oidcConsentRequestToBiz(p *oidcConsentRequestPO) *biz.OIDCConsentRequest {
 	return &biz.OIDCConsentRequest{
-		HandleHash: p.HandleHash, ClientID: p.ClientID, UserID: p.UserID,
+		HandleHash: p.HandleHash, SessionBound: p.SessionBound, ClientID: p.ClientID, UserID: p.UserID, SessionID: p.SessionID,
 		RedirectURI: p.RedirectURI, Scope: p.Scope, State: p.State, Nonce: p.Nonce,
 		CodeChallenge: p.CodeChallenge, CodeChallengeMethod: p.CodeChallengeMethod,
 		AuthTime: p.AuthTime.UTC(), IdentityVersion: p.IdentityVersion,

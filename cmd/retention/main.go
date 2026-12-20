@@ -51,6 +51,7 @@ func run() error {
 		}
 		defaultDays = n
 	}
+	oidc := flag.Bool("expired-oidc", false, "only remove OIDC records past the post-expiry retention period")
 	exports := flag.Bool("expired-exports", false, "only remove expired export files, keeping their job records")
 	confPath := flag.String("config", "configs/config.yaml", "bootstrap config path")
 	apply := flag.Bool("apply", false, "actually anonymize (default is dry-run)")
@@ -65,7 +66,7 @@ func run() error {
 	if err := validateOptions(*days, *limit); err != nil {
 		return err
 	}
-	if flag.NArg() != 0 || *holdUser != "" && *releaseUser != "" || (*holdUser != "" || *releaseUser != "") && (*exports || *apply) {
+	if flag.NArg() != 0 || *oidc && *exports || *holdUser != "" && *releaseUser != "" || (*holdUser != "" || *releaseUser != "") && (*exports || *oidc || *apply) {
 		return fmt.Errorf("conflicting retention operations or extra arguments")
 	}
 
@@ -90,6 +91,13 @@ func run() error {
 	ctx := biz.WithRequestID(context.Background(), uuid.NewString())
 	uc := biz.NewRetentionUsecase(wiring.BuildServices(d, bootstrap), data.NewRetentionRepo(d))
 
+	if *oidc {
+		report, err := uc.CleanOIDC(ctx, biz.RetentionOptions{DryRun: !*apply, RetentionDays: *days, Limit: *limit})
+		if err != nil {
+			return err
+		}
+		return printReport(report, 0)
+	}
 	if *exports {
 		report, err := uc.CleanExports(ctx, *limit, !*apply)
 		if err != nil {

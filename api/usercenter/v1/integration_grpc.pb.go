@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	IntegrationService_ValidateSession_FullMethodName          = "/api.usercenter.v1.IntegrationService/ValidateSession"
+	IntegrationService_ValidateOIDCSession_FullMethodName      = "/api.usercenter.v1.IntegrationService/ValidateOIDCSession"
 	IntegrationService_ValidateSubject_FullMethodName          = "/api.usercenter.v1.IntegrationService/ValidateSubject"
 	IntegrationService_GetUser_FullMethodName                  = "/api.usercenter.v1.IntegrationService/GetUser"
 	IntegrationService_BatchGetUsers_FullMethodName            = "/api.usercenter.v1.IntegrationService/BatchGetUsers"
@@ -41,6 +42,7 @@ const (
 // requested application.
 type IntegrationServiceClient interface {
 	ValidateSession(ctx context.Context, in *ValidateSessionRequest, opts ...grpc.CallOption) (*ValidateSessionReply, error)
+	ValidateOIDCSession(ctx context.Context, in *ValidateOIDCSessionRequest, opts ...grpc.CallOption) (*ValidateOIDCSessionReply, error)
 	ValidateSubject(ctx context.Context, in *ValidateSubjectRequest, opts ...grpc.CallOption) (*ValidateSubjectReply, error)
 	GetUser(ctx context.Context, in *IntegrationGetUserRequest, opts ...grpc.CallOption) (*IntegrationUserReply, error)
 	BatchGetUsers(ctx context.Context, in *BatchGetUsersRequest, opts ...grpc.CallOption) (*IntegrationUsersReply, error)
@@ -65,6 +67,16 @@ func (c *integrationServiceClient) ValidateSession(ctx context.Context, in *Vali
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ValidateSessionReply)
 	err := c.cc.Invoke(ctx, IntegrationService_ValidateSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *integrationServiceClient) ValidateOIDCSession(ctx context.Context, in *ValidateOIDCSessionRequest, opts ...grpc.CallOption) (*ValidateOIDCSessionReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ValidateOIDCSessionReply)
+	err := c.cc.Invoke(ctx, IntegrationService_ValidateOIDCSession_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +173,7 @@ func (c *integrationServiceClient) CompleteMFA(ctx context.Context, in *Integrat
 // requested application.
 type IntegrationServiceServer interface {
 	ValidateSession(context.Context, *ValidateSessionRequest) (*ValidateSessionReply, error)
+	ValidateOIDCSession(context.Context, *ValidateOIDCSessionRequest) (*ValidateOIDCSessionReply, error)
 	ValidateSubject(context.Context, *ValidateSubjectRequest) (*ValidateSubjectReply, error)
 	GetUser(context.Context, *IntegrationGetUserRequest) (*IntegrationUserReply, error)
 	BatchGetUsers(context.Context, *BatchGetUsersRequest) (*IntegrationUsersReply, error)
@@ -183,6 +196,9 @@ type UnimplementedIntegrationServiceServer struct{}
 
 func (UnimplementedIntegrationServiceServer) ValidateSession(context.Context, *ValidateSessionRequest) (*ValidateSessionReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ValidateSession not implemented")
+}
+func (UnimplementedIntegrationServiceServer) ValidateOIDCSession(context.Context, *ValidateOIDCSessionRequest) (*ValidateOIDCSessionReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ValidateOIDCSession not implemented")
 }
 func (UnimplementedIntegrationServiceServer) ValidateSubject(context.Context, *ValidateSubjectRequest) (*ValidateSubjectReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ValidateSubject not implemented")
@@ -243,6 +259,24 @@ func _IntegrationService_ValidateSession_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(IntegrationServiceServer).ValidateSession(ctx, req.(*ValidateSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IntegrationService_ValidateOIDCSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ValidateOIDCSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IntegrationServiceServer).ValidateOIDCSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IntegrationService_ValidateOIDCSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IntegrationServiceServer).ValidateOIDCSession(ctx, req.(*ValidateOIDCSessionRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -401,6 +435,10 @@ var IntegrationService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ValidateSession",
 			Handler:    _IntegrationService_ValidateSession_Handler,
+		},
+		{
+			MethodName: "ValidateOIDCSession",
+			Handler:    _IntegrationService_ValidateOIDCSession_Handler,
 		},
 		{
 			MethodName: "ValidateSubject",

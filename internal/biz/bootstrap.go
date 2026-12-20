@@ -108,6 +108,9 @@ func (s *Services) ResetRoot(ctx context.Context, username, password string) err
 	}
 	now := s.Clock.Now().UTC()
 	return s.Tx.InTx(ctx, func(ctx context.Context, tx Tx) error {
+		if err := s.Users.LockUser(ctx, tx, u.ID); err != nil {
+			return err
+		}
 		cred, err := s.Credentials.Get(ctx, tx, u.ID)
 		if err != nil {
 			return err
@@ -127,7 +130,7 @@ func (s *Services) ResetRoot(ctx context.Context, username, password string) err
 		if _, err := s.Users.BumpIdentityVersion(ctx, tx, u.ID); err != nil {
 			return err
 		}
-		if err := s.Sessions.RevokeAllForUser(ctx, tx, u.ID, &now); err != nil {
+		if _, err := s.revokeAllUserSessionsInTx(ctx, tx, u.ID, "", "root_reset", now); err != nil {
 			return err
 		}
 		return s.audit(ctx, tx, ActorContext{Actor: authorization.Actor{ServiceID: "admin-rescue"}}, "account.rescue", itoa(u.ID), "{}", "{}", "{}", "offline root rescue", "success")
@@ -174,7 +177,7 @@ func (s *Services) ResetRootMFA(ctx context.Context, username string) error {
 		if err != nil {
 			return err
 		}
-		if err := s.Sessions.RevokeAllForUser(ctx, tx, u.ID, &now); err != nil {
+		if _, err := s.revokeAllUserSessionsInTx(ctx, tx, u.ID, "", "root_mfa_reset", now); err != nil {
 			return err
 		}
 		actor := ActorContext{Actor: authorization.Actor{ServiceID: "admin-rescue"}}

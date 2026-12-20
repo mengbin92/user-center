@@ -32,13 +32,15 @@ type IntegrationClient struct {
 	Status             string   `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
 	AllowedMethods     []string `protobuf:"bytes,6,rep,name=allowed_methods,json=allowedMethods,proto3" json:"allowed_methods,omitempty"`
 	EventSubscriptions []string `protobuf:"bytes,7,rep,name=event_subscriptions,json=eventSubscriptions,proto3" json:"event_subscriptions,omitempty"`
-	CallbackUrl        string   `protobuf:"bytes,8,opt,name=callback_url,json=callbackUrl,proto3" json:"callback_url,omitempty"`
-	CredentialVersion  int32    `protobuf:"varint,9,opt,name=credential_version,json=credentialVersion,proto3" json:"credential_version,omitempty"`
-	ExpiresAt          string   `protobuf:"bytes,10,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	CreatedAt          string   `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	Revision           string   `protobuf:"bytes,12,opt,name=revision,proto3" json:"revision,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Only explicitly listed OIDC clients under this service_owner are allowed.
+	OidcClientIds     []string `protobuf:"bytes,13,rep,name=oidc_client_ids,json=oidcClientIds,proto3" json:"oidc_client_ids,omitempty"`
+	CallbackUrl       string   `protobuf:"bytes,8,opt,name=callback_url,json=callbackUrl,proto3" json:"callback_url,omitempty"`
+	CredentialVersion int32    `protobuf:"varint,9,opt,name=credential_version,json=credentialVersion,proto3" json:"credential_version,omitempty"`
+	ExpiresAt         string   `protobuf:"bytes,10,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	CreatedAt         string   `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	Revision          string   `protobuf:"bytes,12,opt,name=revision,proto3" json:"revision,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *IntegrationClient) Reset() {
@@ -116,6 +118,13 @@ func (x *IntegrationClient) GetAllowedMethods() []string {
 func (x *IntegrationClient) GetEventSubscriptions() []string {
 	if x != nil {
 		return x.EventSubscriptions
+	}
+	return nil
+}
+
+func (x *IntegrationClient) GetOidcClientIds() []string {
+	if x != nil {
+		return x.OidcClientIds
 	}
 	return nil
 }
@@ -297,6 +306,7 @@ type CreateIntegrationClientRequest struct {
 	CallbackUrl        string                 `protobuf:"bytes,5,opt,name=callback_url,json=callbackUrl,proto3" json:"callback_url,omitempty"`
 	ExpiresAt          string                 `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	Reason             string                 `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
+	OidcClientIds      []string               `protobuf:"bytes,8,rep,name=oidc_client_ids,json=oidcClientIds,proto3" json:"oidc_client_ids,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -380,6 +390,13 @@ func (x *CreateIntegrationClientRequest) GetReason() string {
 	return ""
 }
 
+func (x *CreateIntegrationClientRequest) GetOidcClientIds() []string {
+	if x != nil {
+		return x.OidcClientIds
+	}
+	return nil
+}
+
 type UpdateIntegrationClientRequest struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Id                 string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -388,8 +405,10 @@ type UpdateIntegrationClientRequest struct {
 	CallbackUrl        string                 `protobuf:"bytes,4,opt,name=callback_url,json=callbackUrl,proto3" json:"callback_url,omitempty"`
 	ExpectedRevision   string                 `protobuf:"bytes,5,opt,name=expected_revision,json=expectedRevision,proto3" json:"expected_revision,omitempty"`
 	Reason             string                 `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Replaces the complete scope. An empty list revokes all OIDC access.
+	OidcClientIds []string `protobuf:"bytes,7,rep,name=oidc_client_ids,json=oidcClientIds,proto3" json:"oidc_client_ids,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateIntegrationClientRequest) Reset() {
@@ -462,6 +481,13 @@ func (x *UpdateIntegrationClientRequest) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *UpdateIntegrationClientRequest) GetOidcClientIds() []string {
+	if x != nil {
+		return x.OidcClientIds
+	}
+	return nil
 }
 
 type RotateIntegrationClientCredentialRequest struct {
@@ -861,7 +887,7 @@ var File_api_usercenter_v1_integration_admin_proto protoreflect.FileDescriptor
 
 const file_api_usercenter_v1_integration_admin_proto_rawDesc = "" +
 	"\n" +
-	")api/usercenter/v1/integration_admin.proto\x12\x11api.usercenter.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1eapi/usercenter/v1/common.proto\"\x97\x03\n" +
+	")api/usercenter/v1/integration_admin.proto\x12\x11api.usercenter.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1eapi/usercenter/v1/common.proto\"\xbf\x03\n" +
 	"\x11IntegrationClient\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tclient_id\x18\x02 \x01(\tR\bclientId\x12\x12\n" +
@@ -869,7 +895,8 @@ const file_api_usercenter_v1_integration_admin_proto_rawDesc = "" +
 	"\rservice_owner\x18\x04 \x01(\tR\fserviceOwner\x12\x16\n" +
 	"\x06status\x18\x05 \x01(\tR\x06status\x12'\n" +
 	"\x0fallowed_methods\x18\x06 \x03(\tR\x0eallowedMethods\x12/\n" +
-	"\x13event_subscriptions\x18\a \x03(\tR\x12eventSubscriptions\x12!\n" +
+	"\x13event_subscriptions\x18\a \x03(\tR\x12eventSubscriptions\x12&\n" +
+	"\x0foidc_client_ids\x18\r \x03(\tR\roidcClientIds\x12!\n" +
 	"\fcallback_url\x18\b \x01(\tR\vcallbackUrl\x12-\n" +
 	"\x12credential_version\x18\t \x01(\x05R\x11credentialVersion\x12\x1d\n" +
 	"\n" +
@@ -885,7 +912,7 @@ const file_api_usercenter_v1_integration_admin_proto_rawDesc = "" +
 	"credential\"\x1f\n" +
 	"\x1dListIntegrationClientsRequest\"U\n" +
 	"\x17IntegrationClientsReply\x12:\n" +
-	"\x05items\x18\x01 \x03(\v2$.api.usercenter.v1.IntegrationClientR\x05items\"\x8d\x02\n" +
+	"\x05items\x18\x01 \x03(\v2$.api.usercenter.v1.IntegrationClientR\x05items\"\xb5\x02\n" +
 	"\x1eCreateIntegrationClientRequest\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12#\n" +
 	"\rservice_owner\x18\x02 \x01(\tR\fserviceOwner\x12'\n" +
@@ -894,14 +921,16 @@ const file_api_usercenter_v1_integration_admin_proto_rawDesc = "" +
 	"\fcallback_url\x18\x05 \x01(\tR\vcallbackUrl\x12\x1d\n" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\tR\texpiresAt\x12\x16\n" +
-	"\x06reason\x18\a \x01(\tR\x06reason\"\xf2\x01\n" +
+	"\x06reason\x18\a \x01(\tR\x06reason\x12&\n" +
+	"\x0foidc_client_ids\x18\b \x03(\tR\roidcClientIds\"\x9a\x02\n" +
 	"\x1eUpdateIntegrationClientRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
 	"\x0fallowed_methods\x18\x02 \x03(\tR\x0eallowedMethods\x12/\n" +
 	"\x13event_subscriptions\x18\x03 \x03(\tR\x12eventSubscriptions\x12!\n" +
 	"\fcallback_url\x18\x04 \x01(\tR\vcallbackUrl\x12+\n" +
 	"\x11expected_revision\x18\x05 \x01(\tR\x10expectedRevision\x12\x16\n" +
-	"\x06reason\x18\x06 \x01(\tR\x06reason\"\x7f\n" +
+	"\x06reason\x18\x06 \x01(\tR\x06reason\x12&\n" +
+	"\x0foidc_client_ids\x18\a \x03(\tR\roidcClientIds\"\x7f\n" +
 	"(RotateIntegrationClientCredentialRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12+\n" +

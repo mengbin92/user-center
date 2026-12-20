@@ -3,6 +3,7 @@ package data
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/mattn/go-sqlite3"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/mengbin92/user-center/internal/biz"
 )
@@ -427,9 +429,13 @@ func (r *sessionRepo) Get(ctx context.Context, tx biz.Tx, id string) (*biz.Sessi
 }
 
 func sessionToBiz(p sessionPO) *biz.Session {
+	sid := ""
+	if p.OIDCSID != nil {
+		sid = *p.OIDCSID
+	}
 	return &biz.Session{
 		ID: p.ID, UserID: p.UserID, ApplicationCode: p.ApplicationCode,
-		TokenHash: p.TokenHash, UserAgent: p.UserAgent, IPMasked: p.IPMasked,
+		TokenHash: p.TokenHash, OIDCSID: sid, UserAgent: p.UserAgent, IPMasked: p.IPMasked,
 		IssuedAt: p.IssuedAt.UTC(), LastSeenAt: p.LastSeenAt.UTC(),
 		ExpiresAt: p.ExpiresAt.UTC(), IdleExpiresAt: p.IdleExpiresAt.UTC(),
 		RevokedAt: p.RevokedAt, IdentityVersion: p.IdentityVersion, Revision: p.Revision,
@@ -438,7 +444,13 @@ func sessionToBiz(p sessionPO) *biz.Session {
 
 func (r *sessionRepo) ListByUser(ctx context.Context, tx biz.Tx, userID int64) ([]*biz.Session, error) {
 	var rows []sessionPO
-	if err := r.d.dbOr(tx).WithContext(ctx).Where("user_id = ?", userID).Order("issued_at DESC").Find(&rows).Error; err != nil {
+	db := r.d.dbOr(tx).WithContext(ctx).Where("user_id = ?", userID)
+	if tx != nil {
+		db = db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("revoked_at IS NULL").Order("id")
+	} else {
+		db = db.Order("issued_at DESC")
+	}
+	if err := db.Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]*biz.Session, 0, len(rows))
@@ -455,20 +467,46 @@ func (r *sessionRepo) Touch(ctx context.Context, tx biz.Tx, id string, lastSeen,
 	}).Error
 }
 
-func (r *sessionRepo) Revoke(ctx context.Context, tx biz.Tx, id string, at *time.Time) error {
-	if at == nil {
-		t := time.Now().UTC()
-		at = &t
+func (r *sessionRepo) Revoke(ctx context.Context, tx biz.Tx, userID int64, ids []string, at time.Time) error {
+	for batch := range slices.Chunk(ids, 500) {
+		res := r.d.dbOr(tx).WithContext(ctx).Model(&sessionPO{}).
+			Where("user_id = ? AND id IN ? AND revoked_at IS NULL", userID, batch).Update("revoked_at", at)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != int64(len(batch)) {
+			return biz.ErrDependency
+		}
 	}
-	return r.d.dbOr(tx).WithContext(ctx).Model(&sessionPO{}).Where("id = ? AND revoked_at IS NULL", id).Update("revoked_at", at).Error
+	return nil
 }
 
-func (r *sessionRepo) RevokeAllForUser(ctx context.Context, tx biz.Tx, userID int64, at *time.Time) error {
-	if at == nil {
-		t := time.Now().UTC()
-		at = &t
+func (r *sessionRepo) GetByIDForUpdate(ctx context.Context, tx biz.Tx, id string) (*biz.Session, error) {
+	var p sessionPO
+	db := r.d.dbOr(tx).WithContext(ctx)
+	if tx != nil {
+		db = db.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
-	return r.d.dbOr(tx).WithContext(ctx).Model(&sessionPO{}).Where("user_id = ? AND revoked_at IS NULL", userID).Update("revoked_at", at).Error
+	err := db.Where("id = ?", id).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, biz.ErrResourceNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return sessionToBiz(p), nil
+}
+
+func (r *sessionRepo) SetOIDCSID(ctx context.Context, tx biz.Tx, id, sid string) error {
+	res := r.d.dbOr(tx).WithContext(ctx).Model(&sessionPO{}).
+		Where("id = ? AND oidc_sid IS NULL AND revoked_at IS NULL", id).Update("oidc_sid", sid)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return biz.ErrDependency
+	}
+	return nil
 }
 
 func (r *sessionRepo) CountActive(ctx context.Context, tx biz.Tx) (int64, error) {
@@ -519,7 +557,14 @@ func (r *sessionRepo) SetActiveRoleIDs(ctx context.Context, tx biz.Tx, sessionID
 }
 
 func (r *sessionRepo) SetIdentityVersion(ctx context.Context, tx biz.Tx, id string, version uint64) error {
-	return r.d.dbOr(tx).WithContext(ctx).Model(&sessionPO{}).Where("id = ?", id).Update("identity_version", version).Error
+	res := r.d.dbOr(tx).WithContext(ctx).Model(&sessionPO{}).Where("id = ? AND revoked_at IS NULL", id).Update("identity_version", version)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return biz.ErrSessionRevoked
+	}
+	return nil
 }
 
 type securityEventRepo struct{ d *Data }

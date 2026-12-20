@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- OIDC 客户端可按应用绑定门户会话。新增受控 `ValidateOIDCSession`、`session.revoked@2`、`oidc.grant.revoked` 和同归属接入范围。需先执行平台迁移 021，按[运维说明](docs/operations.md#12-oidc-会话绑定)分批开启。
+- 撤回同意同步作废待同意请求、未兑换码和刷新链。旧同意页缺少来源会话时需重启授权流程。集成撤销的 v1 事件不再包含内部会话 ID。
+- 匿名化会清理关联 OIDC 数据。过期凭据可用 `cmd/retention -expired-oidc` 独立预演与清理。
+
 ### Fixed
 
 - 租户备份用一个快照覆盖平台与登记库。建表、切换和清理分阶段记录，空源与非空目标冲突会阻止搬迁。隔离模式新组织由维护账号准备库后重试。升级需执行 MySQL 018–020。

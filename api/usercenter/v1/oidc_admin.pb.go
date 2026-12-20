@@ -35,10 +35,12 @@ type OIDCClient struct {
 	PostLogoutRedirectUris []string `protobuf:"bytes,14,rep,name=post_logout_redirect_uris,json=postLogoutRedirectUris,proto3" json:"post_logout_redirect_uris,omitempty"`
 	Public                 bool     `protobuf:"varint,8,opt,name=public,proto3" json:"public,omitempty"`
 	RequirePkce            bool     `protobuf:"varint,9,opt,name=require_pkce,json=requirePkce,proto3" json:"require_pkce,omitempty"`
-	AccessTokenTtlSeconds  int32    `protobuf:"varint,10,opt,name=access_token_ttl_seconds,json=accessTokenTtlSeconds,proto3" json:"access_token_ttl_seconds,omitempty"`
-	RefreshTokenTtlSeconds int32    `protobuf:"varint,11,opt,name=refresh_token_ttl_seconds,json=refreshTokenTtlSeconds,proto3" json:"refresh_token_ttl_seconds,omitempty"`
-	Revision               string   `protobuf:"bytes,12,opt,name=revision,proto3" json:"revision,omitempty"`
-	CreatedAt              string   `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Require the originating portal session for new and existing credentials.
+	SessionBound           bool   `protobuf:"varint,15,opt,name=session_bound,json=sessionBound,proto3" json:"session_bound,omitempty"`
+	AccessTokenTtlSeconds  int32  `protobuf:"varint,10,opt,name=access_token_ttl_seconds,json=accessTokenTtlSeconds,proto3" json:"access_token_ttl_seconds,omitempty"`
+	RefreshTokenTtlSeconds int32  `protobuf:"varint,11,opt,name=refresh_token_ttl_seconds,json=refreshTokenTtlSeconds,proto3" json:"refresh_token_ttl_seconds,omitempty"`
+	Revision               string `protobuf:"bytes,12,opt,name=revision,proto3" json:"revision,omitempty"`
+	CreatedAt              string `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -139,6 +141,13 @@ func (x *OIDCClient) GetPublic() bool {
 func (x *OIDCClient) GetRequirePkce() bool {
 	if x != nil {
 		return x.RequirePkce
+	}
+	return false
+}
+
+func (x *OIDCClient) GetSessionBound() bool {
+	if x != nil {
+		return x.SessionBound
 	}
 	return false
 }
@@ -317,6 +326,7 @@ type CreateOIDCClientRequest struct {
 	Reason                 string                 `protobuf:"bytes,9,opt,name=reason,proto3" json:"reason,omitempty"`
 	ExpectedPolicyRevision string                 `protobuf:"bytes,10,opt,name=expected_policy_revision,json=expectedPolicyRevision,proto3" json:"expected_policy_revision,omitempty"`
 	PostLogoutRedirectUris []string               `protobuf:"bytes,11,rep,name=post_logout_redirect_uris,json=postLogoutRedirectUris,proto3" json:"post_logout_redirect_uris,omitempty"`
+	SessionBound           bool                   `protobuf:"varint,12,opt,name=session_bound,json=sessionBound,proto3" json:"session_bound,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -428,6 +438,13 @@ func (x *CreateOIDCClientRequest) GetPostLogoutRedirectUris() []string {
 	return nil
 }
 
+func (x *CreateOIDCClientRequest) GetSessionBound() bool {
+	if x != nil {
+		return x.SessionBound
+	}
+	return false
+}
+
 type UpdateOIDCClientRequest struct {
 	state                  protoimpl.MessageState `protogen:"open.v1"`
 	Id                     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -442,8 +459,10 @@ type UpdateOIDCClientRequest struct {
 	Reason                 string                 `protobuf:"bytes,10,opt,name=reason,proto3" json:"reason,omitempty"`
 	ExpectedPolicyRevision string                 `protobuf:"bytes,11,opt,name=expected_policy_revision,json=expectedPolicyRevision,proto3" json:"expected_policy_revision,omitempty"`
 	PostLogoutRedirectUris []string               `protobuf:"bytes,12,rep,name=post_logout_redirect_uris,json=postLogoutRedirectUris,proto3" json:"post_logout_redirect_uris,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Omission preserves the current policy. False explicitly disables it.
+	SessionBound  *bool `protobuf:"varint,13,opt,name=session_bound,json=sessionBound,proto3,oneof" json:"session_bound,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateOIDCClientRequest) Reset() {
@@ -558,6 +577,13 @@ func (x *UpdateOIDCClientRequest) GetPostLogoutRedirectUris() []string {
 		return x.PostLogoutRedirectUris
 	}
 	return nil
+}
+
+func (x *UpdateOIDCClientRequest) GetSessionBound() bool {
+	if x != nil && x.SessionBound != nil {
+		return *x.SessionBound
+	}
+	return false
 }
 
 type RotateOIDCClientSecretRequest struct {
@@ -700,7 +726,7 @@ var File_api_usercenter_v1_oidc_admin_proto protoreflect.FileDescriptor
 
 const file_api_usercenter_v1_oidc_admin_proto_rawDesc = "" +
 	"\n" +
-	"\"api/usercenter/v1/oidc_admin.proto\x12\x11api.usercenter.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1eapi/usercenter/v1/common.proto\"\xec\x03\n" +
+	"\"api/usercenter/v1/oidc_admin.proto\x12\x11api.usercenter.v1\x1a\x1cgoogle/api/annotations.proto\x1a\x1eapi/usercenter/v1/common.proto\"\x91\x04\n" +
 	"\n" +
 	"OIDCClient\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
@@ -712,7 +738,8 @@ const file_api_usercenter_v1_oidc_admin_proto_rawDesc = "" +
 	"\x06scopes\x18\a \x03(\tR\x06scopes\x129\n" +
 	"\x19post_logout_redirect_uris\x18\x0e \x03(\tR\x16postLogoutRedirectUris\x12\x16\n" +
 	"\x06public\x18\b \x01(\bR\x06public\x12!\n" +
-	"\frequire_pkce\x18\t \x01(\bR\vrequirePkce\x127\n" +
+	"\frequire_pkce\x18\t \x01(\bR\vrequirePkce\x12#\n" +
+	"\rsession_bound\x18\x0f \x01(\bR\fsessionBound\x127\n" +
 	"\x18access_token_ttl_seconds\x18\n" +
 	" \x01(\x05R\x15accessTokenTtlSeconds\x129\n" +
 	"\x19refresh_token_ttl_seconds\x18\v \x01(\x05R\x16refreshTokenTtlSeconds\x12\x1a\n" +
@@ -724,7 +751,7 @@ const file_api_usercenter_v1_oidc_admin_proto_rawDesc = "" +
 	"\rclient_secret\x18\x02 \x01(\tR\fclientSecret\"\x18\n" +
 	"\x16ListOIDCClientsRequest\"G\n" +
 	"\x10OIDCClientsReply\x123\n" +
-	"\x05items\x18\x01 \x03(\v2\x1d.api.usercenter.v1.OIDCClientR\x05items\"\xcb\x03\n" +
+	"\x05items\x18\x01 \x03(\v2\x1d.api.usercenter.v1.OIDCClientR\x05items\"\xf0\x03\n" +
 	"\x17CreateOIDCClientRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12#\n" +
 	"\rservice_owner\x18\x02 \x01(\tR\fserviceOwner\x12#\n" +
@@ -737,7 +764,8 @@ const file_api_usercenter_v1_oidc_admin_proto_rawDesc = "" +
 	"\x06reason\x18\t \x01(\tR\x06reason\x128\n" +
 	"\x18expected_policy_revision\x18\n" +
 	" \x01(\tR\x16expectedPolicyRevision\x129\n" +
-	"\x19post_logout_redirect_uris\x18\v \x03(\tR\x16postLogoutRedirectUris\"\xe3\x03\n" +
+	"\x19post_logout_redirect_uris\x18\v \x03(\tR\x16postLogoutRedirectUris\x12#\n" +
+	"\rsession_bound\x18\f \x01(\bR\fsessionBound\"\x9f\x04\n" +
 	"\x17UpdateOIDCClientRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
@@ -751,7 +779,9 @@ const file_api_usercenter_v1_oidc_admin_proto_rawDesc = "" +
 	"\x06reason\x18\n" +
 	" \x01(\tR\x06reason\x128\n" +
 	"\x18expected_policy_revision\x18\v \x01(\tR\x16expectedPolicyRevision\x129\n" +
-	"\x19post_logout_redirect_uris\x18\f \x03(\tR\x16postLogoutRedirectUris\"\xae\x01\n" +
+	"\x19post_logout_redirect_uris\x18\f \x03(\tR\x16postLogoutRedirectUris\x12(\n" +
+	"\rsession_bound\x18\r \x01(\bH\x00R\fsessionBound\x88\x01\x01B\x10\n" +
+	"\x0e_session_bound\"\xae\x01\n" +
 	"\x1dRotateOIDCClientSecretRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12+\n" +
@@ -818,6 +848,7 @@ func file_api_usercenter_v1_oidc_admin_proto_init() {
 		return
 	}
 	file_api_usercenter_v1_common_proto_init()
+	file_api_usercenter_v1_oidc_admin_proto_msgTypes[5].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

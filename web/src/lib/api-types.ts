@@ -2606,6 +2606,7 @@ export interface components {
             callback_url?: string;
             expires_at?: string;
             reason?: string;
+            oidc_client_ids?: string[];
         };
         "api.usercenter.v1.CreateMenuItemRequest": {
             parent_id?: string;
@@ -2633,6 +2634,7 @@ export interface components {
             reason?: string;
             expected_policy_revision?: string;
             post_logout_redirect_uris?: string[];
+            session_bound?: boolean;
         };
         "api.usercenter.v1.CreateOrgAssignmentRequest": {
             id?: string;
@@ -3006,6 +3008,8 @@ export interface components {
             status?: string;
             allowed_methods?: string[];
             event_subscriptions?: string[];
+            /** @description Only explicitly listed OIDC clients under this service_owner are allowed. */
+            oidc_client_ids?: string[];
             callback_url?: string;
             /** Format: int32 */
             credential_version?: number;
@@ -3081,6 +3085,8 @@ export interface components {
             post_logout_redirect_uris?: string[];
             public?: boolean;
             require_pkce?: boolean;
+            /** @description Require the originating portal session for new and existing credentials. */
+            session_bound?: boolean;
             /** Format: int32 */
             access_token_ttl_seconds?: number;
             /** Format: int32 */
@@ -3744,6 +3750,8 @@ export interface components {
             callback_url?: string;
             expected_revision?: string;
             reason?: string;
+            /** @description Replaces the complete scope. An empty list revokes all OIDC access. */
+            oidc_client_ids?: string[];
         };
         "api.usercenter.v1.UpdateMeRequest": {
             display_name?: string;
@@ -3778,6 +3786,8 @@ export interface components {
             reason?: string;
             expected_policy_revision?: string;
             post_logout_redirect_uris?: string[];
+            /** @description Omission preserves the current policy. False explicitly disables it. */
+            session_bound?: boolean;
         };
         "api.usercenter.v1.UpdateOrgConstraintRequest": {
             id?: string;

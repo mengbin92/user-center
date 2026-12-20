@@ -336,6 +336,7 @@ export function AdminApplicationsPage() {
     new Set(['openid']),
   )
   const [isPublic, setIsPublic] = useState(false)
+  const [sessionBound, setSessionBound] = useState(false)
   const [requirePKCE, setRequirePKCE] = useState(true)
   const [accessTTL, setAccessTTL] = useState(DEFAULT_ACCESS_TTL)
   const [refreshTTL, setRefreshTTL] = useState(DEFAULT_REFRESH_TTL)
@@ -348,6 +349,7 @@ export function AdminApplicationsPage() {
     setPostLogoutURIs('')
     setCreateScopes(new Set(['openid']))
     setIsPublic(false)
+    setSessionBound(false)
     setRequirePKCE(true)
     setAccessTTL(DEFAULT_ACCESS_TTL)
     setRefreshTTL(DEFAULT_REFRESH_TTL)
@@ -384,6 +386,7 @@ export function AdminApplicationsPage() {
         post_logout_redirect_uris: redirectList(postLogoutURIs),
         scopes: [...createScopes],
         public: isPublic,
+        session_bound: sessionBound,
         require_pkce: isPublic ? true : requirePKCE,
         access_token_ttl_seconds: Number(accessTTL),
         refresh_token_ttl_seconds: Number(refreshTTL),
@@ -409,6 +412,7 @@ export function AdminApplicationsPage() {
   const [editPostLogoutURIs, setEditPostLogoutURIs] = useState('')
   const [editScopes, setEditScopes] = useState<Set<string>>(new Set())
   const editPublic = Boolean(editTarget?.public)
+  const [editBound, setEditBound] = useState(false)
   const [editPKCE, setEditPKCE] = useState(true)
   const [editAccessTTL, setEditAccessTTL] = useState(DEFAULT_ACCESS_TTL)
   const [editRefreshTTL, setEditRefreshTTL] = useState(DEFAULT_REFRESH_TTL)
@@ -420,6 +424,7 @@ export function AdminApplicationsPage() {
     setEditRedirectURIs((client.redirect_uris ?? []).join('\n'))
     setEditPostLogoutURIs((client.post_logout_redirect_uris ?? []).join('\n'))
     setEditScopes(scopeSet(client.scopes))
+    setEditBound(Boolean(client.session_bound))
     setEditPKCE(client.require_pkce ?? Boolean(client.public))
     setEditAccessTTL(
       String(client.access_token_ttl_seconds ?? DEFAULT_ACCESS_TTL),
@@ -461,6 +466,7 @@ export function AdminApplicationsPage() {
         post_logout_redirect_uris: redirectList(editPostLogoutURIs),
         scopes: [...editScopes],
         public: editPublic,
+        session_bound: editBound,
         require_pkce: editPublic ? true : editPKCE,
         access_token_ttl_seconds: Number(editAccessTTL),
         refresh_token_ttl_seconds: Number(editRefreshTTL),
@@ -643,6 +649,7 @@ export function AdminApplicationsPage() {
                       ) : (
                         <Badge tone="outline">机密</Badge>
                       )}
+                      {client.session_bound && <Badge tone="info">会话绑定</Badge>}
                     </TD>
                     <TD>
                       {client.require_pkce ? (
@@ -825,6 +832,14 @@ export function AdminApplicationsPage() {
             />
           </Field>
         </div>
+
+        <Field label="会话绑定" hint="启用后，旧凭据需重新授权。门户会话失效后，应用也无法继续刷新令牌。">
+          <Checkbox
+            checked={sessionBound}
+            onChange={(event) => setSessionBound(event.target.checked)}
+            label="绑定来源门户会话"
+          />
+        </Field>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field
@@ -1011,6 +1026,14 @@ export function AdminApplicationsPage() {
             />
           </Field>
         </div>
+
+        <Field label="会话绑定" hint="启用后，旧凭据需重新授权。门户会话失效后，应用也无法继续刷新令牌。">
+          <Checkbox
+            checked={editBound}
+            onChange={(event) => setEditBound(event.target.checked)}
+            label="绑定来源门户会话"
+          />
+        </Field>
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field

@@ -68,7 +68,7 @@ beforeEach(() => {
 
 const client: OIDCClient = {
   id: '42', client_id: 'oidc_abc', name: '计费控制台', service_owner: 'billing',
-  revision: '9007199254740995', status: 'active', public: false, require_pkce: true,
+  revision: '9007199254740995', status: 'active', public: false, require_pkce: true, session_bound: true,
   redirect_uris: ['https://app.example.com/callback?values=a,b'], scopes: ['openid'],
   post_logout_redirect_uris: ['https://app.example.com/logged-out'],
   access_token_ttl_seconds: 900, refresh_token_ttl_seconds: 86400,
@@ -108,6 +108,7 @@ describe('OIDC management preconditions and secret lifetime', () => {
     renderPage()
     fireEvent.click(screen.getByRole('button', { name: '创建应用' }))
     const dialog = screen.getByRole('dialog', { name: '创建 OIDC 应用' })
+    fireEvent.click(within(dialog).getByLabelText('绑定来源门户会话'))
     fireEvent.change(within(dialog).getByLabelText(/名称/), { target: { value: '新应用' } })
     fireEvent.change(within(dialog).getByLabelText(/服务归属/), { target: { value: 'billing' } })
     fireEvent.change(within(dialog).getByLabelText(/重定向 URI/), { target: { value: 'https://app.example.com/callback?values=a,b' } })
@@ -115,7 +116,7 @@ describe('OIDC management preconditions and secret lifetime', () => {
     fireEvent.change(within(dialog).getByLabelText(/操作原因/), { target: { value: '按工单接入' } })
     fireEvent.click(within(dialog).getByRole('button', { name: '创建应用' }))
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({
-      expected_policy_revision: '9007199254740993',
+      expected_policy_revision: '9007199254740993', session_bound: true,
       redirect_uris: ['https://app.example.com/callback?values=a,b'],
       post_logout_redirect_uris: ['https://app.example.com/logged-out'],
     })))
@@ -135,7 +136,7 @@ describe('OIDC management preconditions and secret lifetime', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '保存更新' }))
     await waitFor(() => expect(update).toHaveBeenCalledWith('42', expect.objectContaining({
       name: '新名称', expected_revision: '9007199254740995',
-      expected_policy_revision: '9007199254740993',
+      expected_policy_revision: '9007199254740993', session_bound: true,
       redirect_uris: ['https://app.example.com/callback?values=a,b'],
       post_logout_redirect_uris: ['https://app.example.com/logged-out'],
     })))

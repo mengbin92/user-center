@@ -40,7 +40,7 @@ func (s failingCredentials) Get(context.Context, biz.Tx, int64) (*biz.Credential
 
 type failingSessionRevoke struct{ biz.SessionRepo }
 
-func (s failingSessionRevoke) Revoke(context.Context, biz.Tx, string, *time.Time) error {
+func (s failingSessionRevoke) Revoke(context.Context, biz.Tx, int64, []string, time.Time) error {
 	return errors.New("revoke unavailable")
 }
 

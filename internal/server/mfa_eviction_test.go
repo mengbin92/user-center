@@ -32,7 +32,7 @@ func TestMFALoginReportsRecycledSessionsAndRecordsTheEvent(t *testing.T) {
 
 	user, err := h.svc.Users.GetByUsername(t.Context(), nil, "cap.mfa")
 	require.NoError(t, err)
-	require.NoError(t, h.svc.Sessions.RevokeAllForUser(t.Context(), nil, user.ID, nil))
+	endFixtureSessions(t, h, user.ID)
 
 	completeMFA := func() map[string]any {
 		h.jar, _ = cookiejar.New(nil)

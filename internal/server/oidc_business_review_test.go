@@ -211,7 +211,7 @@ func TestOIDCReviewManagementRequiresVersionsAndReason(t *testing.T) {
 	fixtureStepUp(h)
 	policy, err := h.svc.Policy.PolicyRevision(context.Background(), nil)
 	require.NoError(t, err)
-	body := map[string]any{"name": "Original", "service_owner": "review", "redirect_uris": []string{"https://app.example.com/callback"},
+	body := map[string]any{"session_bound": true, "name": "Original", "service_owner": "review", "redirect_uris": []string{"https://app.example.com/callback"},
 		"scopes": []string{"openid"}, "require_pkce": true, "reason": "review"}
 	rec := h.do(http.MethodPost, "/api/v1/admin/oidc-clients", body, "", true)
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
@@ -227,6 +227,8 @@ func TestOIDCReviewManagementRequiresVersionsAndReason(t *testing.T) {
 	rec = h.do(http.MethodPost, "/api/v1/admin/oidc-clients", body, "", true)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	created := decode[map[string]any](t, rec)["client"].(map[string]any)
+	require.Equal(t, true, created["session_bound"])
+	delete(body, "session_bound")
 	path := "/api/v1/admin/oidc-clients/" + created["id"].(string)
 	body["expected_revision"] = created["revision"]
 	body["name"] = "Renamed"
@@ -235,6 +237,7 @@ func TestOIDCReviewManagementRequiresVersionsAndReason(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	updated := decode[map[string]any](t, rec)
 	require.Equal(t, "Renamed", updated["name"])
+	require.Equal(t, true, updated["session_bound"])
 	mutation := map[string]any{"reason": "review", "expected_policy_revision": strconv.FormatUint(policy, 10)}
 	for _, suffix := range []string{":rotate-secret", ":disable"} {
 		rec = h.do(http.MethodPost, path+suffix, mutation, "", true)

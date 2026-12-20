@@ -447,21 +447,7 @@ func (s *Services) audit(ctx context.Context, tx Tx, actor ActorContext, action,
 }
 
 func (s *Services) emit(ctx context.Context, tx Tx, aggregateType string, aggregateID int64, revision uint64, eventType, payload string) error {
-	var err error
-	payload, err = eventWirePayload(payload)
-	if err != nil {
-		return ErrDependency
-	}
-	return s.Outbox.Append(ctx, tx, &Event{
-		EventID:           s.IDs.NewID(),
-		AggregateType:     aggregateType,
-		AggregateID:       aggregateID,
-		AggregateRevision: revision,
-		EventType:         eventType,
-		SchemaVersion:     1,
-		Payload:           payload,
-		OccurredAt:        s.Clock.Now().UTC(),
-	})
+	return s.emitScopedEvent(ctx, tx, aggregateType, aggregateID, revision, eventType, 1, "", "", payload)
 }
 
 func IsNotFound(err error) bool {
